@@ -1,0 +1,15 @@
+[[slice]]
+label = "Path with spaces"
+run = 'C:\Program Files\Apps\tool.exe /flag'
+[[slice]]
+label = "Quoted argv"
+run = '"C:\Apps\tool.exe" /one "two words"'
+[[slice]]
+label = "Quoted no args"
+run = '"C:\Apps\tool.exe"'
+[[slice]]
+label = "Safe bare executable"
+run = "notepad.exe"
+[[slice]]
+label = "Valid extra"
+keys = "ctrl+c"

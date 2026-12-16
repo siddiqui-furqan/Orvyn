@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <title>Orvyn Monochrome Symbol (White)</title>
+  <g fill="#FFFFFF">
+    <path d="M 42 184 C 24 134, 48 64, 128 56 L 104 82 L 129 94 C 76 102, 46 138, 42 184 Z" />
+    <path d="M 48 188 C 48 148, 66 122, 92 106 C 70 132, 68 172, 102 188 C 142 206, 194 176, 206 112 C 214 146, 198 194, 152 214 C 104 234, 52 216, 48 188 Z" />
+    <path d="M 142 182 C 166 164, 174 132, 166 100 L 188 126 C 182 154, 166 172, 142 182 Z" />
+    <path d="M 134 62 L 222 24 L 160 84 L 114 80 Z" />
+    <path d="M 122 86 L 160 88 L 154 102 Z" />
+    <path d="M 222 24 L 194 122 L 168 92 Z" />
+  </g>
+</svg>

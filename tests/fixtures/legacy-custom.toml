@@ -1,0 +1,16 @@
+[general]
+trigger = "middle"
+hold_ms = 420
+flick_px = 44
+theme = "light"
+size = 500
+accent = "#12ABEF"
+[[slice]]
+label = "Copy"
+keys = "ctrl+c"
+[[slice]]
+label = "Editor"
+run = "notepad.exe"
+[[slice]]
+label = "Docs"
+url = "https://example.org/docs"

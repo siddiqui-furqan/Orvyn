@@ -1,0 +1,33 @@
+# Current built-in legacy config fixture; kept independent to catch default drift.
+[general]
+trigger = "xbutton1"
+hold_ms = 180
+flick_px = 26
+theme = "dark"
+size = 380
+accent = "#0A84FF"
+
+[[slice]]
+label = "Copy"
+keys = "ctrl+c"
+[[slice]]
+label = "Paste"
+keys = "ctrl+v"
+[[slice]]
+label = "Undo"
+keys = "ctrl+z"
+[[slice]]
+label = "Redo"
+keys = "ctrl+y"
+[[slice]]
+label = "Snip"
+keys = "win+shift+s"
+[[slice]]
+label = "Desktop"
+keys = "win+d"
+[[slice]]
+label = "Task Mgr"
+keys = "ctrl+shift+esc"
+[[slice]]
+label = "Play / Pause"
+keys = "media_play_pause"

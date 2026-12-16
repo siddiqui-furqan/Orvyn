@@ -1,0 +1,2 @@
+schema_version = 77
+future_payload = "must remain byte-for-byte intact"

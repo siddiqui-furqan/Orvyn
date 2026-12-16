@@ -1,0 +1,6 @@
+[[slice]]
+label = "Alpha"
+keys = "a"
+[[slice]]
+label = "Beta"
+keys = "b"

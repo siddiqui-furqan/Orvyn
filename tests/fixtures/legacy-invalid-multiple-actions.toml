@@ -1,0 +1,7 @@
+[[slice]]
+label = "Good"
+keys = "a"
+[[slice]]
+label = "Ambiguous"
+keys = "b"
+run = "calc.exe"

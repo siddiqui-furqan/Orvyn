@@ -1,0 +1,1030 @@
+use crate::icons::SliceIcon;
+use crate::selection::{label_placement, LabelAnchor, RadialLayout};
+use crate::vector_icons::{self, push_round_rect};
+use fontdue::{Font, FontSettings, Metrics};
+use std::collections::HashMap;
+use tiny_skia::*;
+
+// ---------------------------------------------------------------- text
+
+pub struct TextEngine {
+    font: Option<Font>,
+    font_name: String,
+    cache: HashMap<(char, u32), (Metrics, Vec<u8>)>,
+}
+
+impl TextEngine {
+    pub fn new() -> Self {
+        let mut eng = TextEngine {
+            font: None,
+            font_name: String::new(),
+            cache: HashMap::new(),
+        };
+        eng.set_font("seguisb.ttf");
+        eng
+    }
+
+    pub fn set_font(&mut self, font_file: &str) {
+        let requested = if font_file.trim().is_empty() {
+            "seguisb.ttf"
+        } else {
+            font_file.trim()
+        };
+        if self.font.is_some() && self.font_name.eq_ignore_ascii_case(requested) {
+            return;
+        }
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+        let mut candidates = vec![requested];
+        for fallback in ["seguisb.ttf", "segoeui.ttf", "arial.ttf"] {
+            if !fallback.eq_ignore_ascii_case(requested) {
+                candidates.push(fallback);
+            }
+        }
+        for name in candidates {
+            let path = format!("{}\\Fonts\\{}", windir, name);
+            if let Ok(bytes) = std::fs::read(&path) {
+                if let Ok(f) = Font::from_bytes(bytes, FontSettings::default()) {
+                    self.font = Some(f);
+                    self.font_name = requested.to_string();
+                    self.cache.clear();
+                    return;
+                }
+            }
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn from_bytes(bytes: Vec<u8>) -> Self {
+        TextEngine {
+            font: Font::from_bytes(bytes, FontSettings::default()).ok(),
+            font_name: String::new(),
+            cache: HashMap::new(),
+        }
+    }
+
+    fn glyph(&mut self, ch: char, px: f32) -> Option<&(Metrics, Vec<u8>)> {
+        let font = self.font.as_ref()?;
+        if self.cache.len() > 4000 {
+            self.cache.clear();
+        }
+        let key = (ch, (px * 2.0).round() as u32);
+        let q = (key.1 as f32 / 2.0).max(4.0);
+        Some(
+            self.cache
+                .entry(key)
+                .or_insert_with(|| font.rasterize(ch, q)),
+        )
+    }
+
+    pub fn width(&mut self, text: &str, px: f32) -> f32 {
+        let mut w = 0.0;
+        for ch in text.chars() {
+            if let Some((m, _)) = self.glyph(ch, px) {
+                w += m.advance_width;
+            }
+        }
+        w
+    }
+
+    /// Draw text centred on `cx`, with its visual middle at `cy`.
+    pub fn draw(
+        &mut self,
+        pm: &mut Pixmap,
+        text: &str,
+        cx: f32,
+        cy: f32,
+        px: f32,
+        maxw: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        self.draw_internal(pm, text, cx, cy, px, maxw, rgb, alpha, true, false);
+    }
+
+    /// Draw left-aligned text starting at `x`, vertically centered on `cy`.
+    pub fn draw_left(
+        &mut self,
+        pm: &mut Pixmap,
+        text: &str,
+        x: f32,
+        cy: f32,
+        px: f32,
+        maxw: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        self.draw_internal(pm, text, x, cy, px, maxw, rgb, alpha, false, false);
+    }
+
+    fn draw_internal(
+        &mut self,
+        pm: &mut Pixmap,
+        text: &str,
+        anchor_x: f32,
+        cy: f32,
+        px: f32,
+        maxw: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+        centered: bool,
+        shadow: bool,
+    ) {
+        if self.font.is_none() || text.is_empty() || alpha <= 0.003 {
+            return;
+        }
+        let mut size = px;
+        let w = self.width(text, size);
+        if w > maxw && w > 0.0 {
+            size = (size * maxw / w).max(px * 0.65);
+        }
+        let w = self.width(text, size);
+        let baseline = cy + size * 0.34;
+        let mut pen = if centered {
+            anchor_x - w / 2.0
+        } else {
+            anchor_x
+        };
+        for ch in text.chars() {
+            let (m, bm) = match self.glyph(ch, size) {
+                Some((m, b)) => (*m, b.clone()),
+                None => continue,
+            };
+            let x0 = (pen + m.xmin as f32).round() as i32;
+            let y0 = (baseline - m.height as f32 - m.ymin as f32).round() as i32;
+            if shadow {
+                blit(
+                    pm,
+                    &bm,
+                    m.width,
+                    m.height,
+                    x0,
+                    y0 + 1,
+                    [0, 0, 0],
+                    alpha * 0.25,
+                );
+            }
+            blit(pm, &bm, m.width, m.height, x0, y0, rgb, alpha);
+            pen += m.advance_width;
+        }
+    }
+}
+
+fn blit(
+    pm: &mut Pixmap,
+    bm: &[u8],
+    bw: usize,
+    bh: usize,
+    x0: i32,
+    y0: i32,
+    rgb: [u8; 3],
+    alpha: f32,
+) {
+    let w = pm.width() as i32;
+    let h = pm.height() as i32;
+    let data = pm.data_mut();
+    for by in 0..bh as i32 {
+        let py = y0 + by;
+        if py < 0 || py >= h {
+            continue;
+        }
+        for bx in 0..bw as i32 {
+            let px = x0 + bx;
+            if px < 0 || px >= w {
+                continue;
+            }
+            let cov = bm[(by as usize) * bw + bx as usize];
+            if cov == 0 {
+                continue;
+            }
+            let a = cov as f32 / 255.0 * alpha;
+            let i = ((py * w + px) * 4) as usize;
+            for c in 0..3 {
+                let src = rgb[c] as f32 * a;
+                data[i + c] = (src + data[i + c] as f32 * (1.0 - a)).min(255.0) as u8;
+            }
+            data[i + 3] = (255.0 * a + data[i + 3] as f32 * (1.0 - a)).min(255.0) as u8;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- backdrop blur
+
+/// Turn a raw screen capture (RGBA, opaque) into a frosted, slightly saturated backdrop.
+pub fn frost(rgba: &mut [u8], w: usize, h: usize, radius: usize) {
+    for _ in 0..3 {
+        box_blur(rgba, w, h, radius);
+    }
+    for px in rgba.chunks_exact_mut(4) {
+        let (r, g, b) = (px[0] as f32, px[1] as f32, px[2] as f32);
+        let l = 0.299 * r + 0.587 * g + 0.114 * b;
+        px[0] = (l + (r - l) * 1.30).clamp(0.0, 255.0) as u8;
+        px[1] = (l + (g - l) * 1.30).clamp(0.0, 255.0) as u8;
+        px[2] = (l + (b - l) * 1.30).clamp(0.0, 255.0) as u8;
+        px[3] = 255;
+    }
+}
+
+fn box_blur(data: &mut [u8], w: usize, h: usize, r: usize) {
+    if r == 0 || w == 0 || h == 0 {
+        return;
+    }
+    let mut tmp = vec![0u8; data.len()];
+    let div = (2 * r + 1) as u32;
+    for y in 0..h {
+        for c in 0..3 {
+            let mut acc: u32 = 0;
+            for k in 0..=(2 * r) {
+                let x = k.saturating_sub(r).min(w - 1);
+                acc += data[(y * w + x) * 4 + c] as u32;
+            }
+            for x in 0..w {
+                tmp[(y * w + x) * 4 + c] = (acc / div) as u8;
+                let add = (x + r + 1).min(w - 1);
+                let sub = x.saturating_sub(r);
+                acc += data[(y * w + add) * 4 + c] as u32;
+                acc -= data[(y * w + sub) * 4 + c] as u32;
+            }
+        }
+    }
+    for x in 0..w {
+        for c in 0..3 {
+            let mut acc: u32 = 0;
+            for k in 0..=(2 * r) {
+                let y = k.saturating_sub(r).min(h - 1);
+                acc += tmp[(y * w + x) * 4 + c] as u32;
+            }
+            for y in 0..h {
+                data[(y * w + x) * 4 + c] = (acc / div) as u8;
+                let add = (y + r + 1).min(h - 1);
+                let sub = y.saturating_sub(r);
+                acc += tmp[(add * w + x) * 4 + c] as u32;
+                acc -= tmp[(sub * w + x) * 4 + c] as u32;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- paint helpers
+
+pub fn solid(rgb: [u8; 3], a: f32) -> Paint<'static> {
+    let mut p = Paint::default();
+    p.set_color_rgba8(rgb[0], rgb[1], rgb[2], (a.clamp(0.0, 1.0) * 255.0) as u8);
+    p.anti_alias = true;
+    p
+}
+
+pub fn round_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
+    let rect = Rect::from_xywh(x, y, w.max(0.5), h.max(0.5))?;
+    let mut pb = PathBuilder::new();
+    push_round_rect(&mut pb, rect, r);
+    pb.finish()
+}
+
+fn pt(cx: f32, cy: f32, r: f32, a: f32) -> (f32, f32) {
+    (cx + r * a.sin(), cy - r * a.cos())
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn lerp_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        lerp(a[0] as f32, b[0] as f32, t).round() as u8,
+        lerp(a[1] as f32, b[1] as f32, t).round() as u8,
+        lerp(a[2] as f32, b[2] as f32, t).round() as u8,
+    ]
+}
+
+pub fn readable_foreground(bg: [u8; 3]) -> [u8; 3] {
+    let lum = (0.2126 * bg[0] as f32 + 0.7152 * bg[1] as f32 + 0.0722 * bg[2] as f32) / 255.0;
+    if lum > 0.56 {
+        [15, 23, 42]
+    } else {
+        [255, 255, 255]
+    }
+}
+
+fn theme_surface_rgb(theme: &str) -> [u8; 3] {
+    match theme.to_ascii_lowercase().as_str() {
+        "light" => [248, 250, 254],
+        "midnight" => [14, 19, 38],
+        "crimson" => [30, 14, 21],
+        "emerald" => [12, 26, 21],
+        "amber" => [28, 22, 14],
+        _ => [16, 18, 24],
+    }
+}
+
+// ---------------------------------------------------------------- scene
+
+pub struct WheelTile<'a> {
+    pub label: &'a str,
+    pub description: Option<&'a str>,
+    pub icon: &'a SliceIcon,
+    pub is_folder: bool,
+    pub shortcut_hint: Option<&'a str>,
+    pub hover: f32,
+}
+
+pub struct Scene<'a> {
+    pub tiles: &'a [WheelTile<'a>],
+    pub theme: &'a str,
+    pub dark: bool,
+    pub accent: [u8; 3],
+    pub opacity: f32,
+    pub blur_radius: f32,
+    pub font_size: f32,
+    /// animation bloom progress / scale (0..=1+)
+    pub anim: f32,
+    /// display scale (dpi / 96)
+    pub k: f32,
+    pub layout: RadialLayout,
+    pub center_hover: f32,
+    pub is_submenu: bool,
+    pub center_icon: &'a str,
+    pub context_pill: Option<&'a str>,
+    pub show_labels: bool,
+    pub always_show_labels: bool,
+    pub draw_scrim: bool,
+}
+
+/// Shared floating-tile radial renderer used identically by both the live wheel overlay and Settings preview.
+pub fn draw(pm: &mut Pixmap, backdrop: Option<&Pixmap>, sc: &Scene, text: &mut TextEngine) {
+    pm.fill(Color::TRANSPARENT);
+    let w = pm.width() as f32;
+    let h = pm.height() as f32;
+    let cx = w / 2.0;
+    let cy = h / 2.0;
+    let k = sc.k;
+    let s = sc.anim.max(0.01);
+    let n = sc.tiles.len();
+    let surface_base = theme_surface_rgb(sc.theme);
+
+    // 1. Subtle 9-stop smoothstep radial scrim behind the wheel (no hard rectangular window edges)
+    if sc.draw_scrim {
+        let scrim_r =
+            ((sc.layout.menu_radius + sc.layout.tile_size * 1.1) * k * 1.45).min(w.min(h) * 0.49);
+        let scrim_peak = if sc.dark {
+            0.18 + sc.opacity.clamp(0.1, 0.95) * 0.24
+        } else {
+            0.08 + sc.opacity.clamp(0.1, 0.95) * 0.12
+        };
+        let scrim_rgb = if sc.dark { [4, 5, 8] } else { [15, 23, 42] };
+        let stops: Vec<GradientStop> = [0.0f32, 0.14, 0.28, 0.42, 0.56, 0.70, 0.84, 0.94, 1.0]
+            .iter()
+            .map(|&t| {
+                let falloff = 1.0 - (3.0 * t * t - 2.0 * t * t * t);
+                GradientStop::new(
+                    t,
+                    Color::from_rgba8(
+                        scrim_rgb[0],
+                        scrim_rgb[1],
+                        scrim_rgb[2],
+                        (scrim_peak * falloff * 255.0 * s.min(1.0)) as u8,
+                    ),
+                )
+            })
+            .collect();
+        if let (Some(sh), Some(p)) = (
+            RadialGradient::new(
+                Point::from_xy(cx, cy),
+                Point::from_xy(cx, cy),
+                scrim_r.max(4.0),
+                stops,
+                SpreadMode::Pad,
+                Transform::identity(),
+            ),
+            PathBuilder::from_circle(cx, cy, scrim_r.max(4.0)),
+        ) {
+            let mut paint = Paint::default();
+            paint.shader = sh;
+            paint.anti_alias = true;
+            pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+
+    let backdrop_paint = backdrop.filter(|_| sc.blur_radius > 0.5).map(|bd| {
+        let mut p = Paint::default();
+        p.shader = Pattern::new(
+            bd.as_ref(),
+            SpreadMode::Pad,
+            FilterQuality::Bilinear,
+            1.0,
+            Transform::identity(),
+        );
+        p.anti_alias = true;
+        p
+    });
+
+    let tile_alpha = if backdrop_paint.is_some() {
+        (0.44 + sc.opacity.clamp(0.10, 0.90) * 0.54).clamp(0.44, 0.97)
+    } else if sc.dark {
+        (0.84 + sc.opacity.clamp(0.10, 0.90) * 0.14).clamp(0.82, 0.98)
+    } else {
+        (0.88 + sc.opacity.clamp(0.10, 0.90) * 0.10).clamp(0.86, 0.98)
+    };
+
+    // 2. Center Hub
+    {
+        let hr = (sc.layout.hub_radius
+            * k
+            * (0.85 + 0.15 * s.min(1.05))
+            * (1.0 + 0.06 * sc.center_hover))
+            .round();
+        // Soft drop shadow
+        for i in (1..=6).rev() {
+            let sp = i as f32 * 1.8 * k;
+            if let Some(p) = PathBuilder::from_circle(cx, cy + 3.0 * k, hr + sp) {
+                pm.fill_path(
+                    &p,
+                    &solid([0, 0, 0], 0.045),
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+        // Active glow ring
+        if sc.center_hover > 0.02 {
+            if let Some(p) = PathBuilder::from_circle(cx, cy, hr + 5.0 * k) {
+                pm.fill_path(
+                    &p,
+                    &solid(sc.accent, 0.22 * sc.center_hover),
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+        let hub_bg = lerp_rgb(surface_base, sc.accent, sc.center_hover * 0.92);
+        if let Some(p) = PathBuilder::from_circle(cx, cy, hr) {
+            if let Some(bp) = &backdrop_paint {
+                pm.fill_path(&p, bp, FillRule::Winding, Transform::identity(), None);
+            }
+            pm.fill_path(
+                &p,
+                &solid(hub_bg, tile_alpha),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+            // Outer dark ring + crisp inner border
+            let outer_stroke = Stroke {
+                width: 1.2 * k,
+                ..Stroke::default()
+            };
+            pm.stroke_path(
+                &p,
+                &solid([0, 0, 0], if sc.dark { 0.45 } else { 0.16 }),
+                &outer_stroke,
+                Transform::identity(),
+                None,
+            );
+            if let Some(inner) = PathBuilder::from_circle(cx, cy, (hr - 1.0 * k).max(2.0)) {
+                let border_rgb = if sc.center_hover > 0.3 {
+                    sc.accent
+                } else if sc.dark {
+                    [255, 255, 255]
+                } else {
+                    [15, 23, 42]
+                };
+                let border_a = if sc.center_hover > 0.3 {
+                    0.85
+                } else if sc.dark {
+                    0.22
+                } else {
+                    0.14
+                };
+                pm.stroke_path(
+                    &inner,
+                    &solid(border_rgb, border_a),
+                    &Stroke {
+                        width: 1.0 * k,
+                        ..Stroke::default()
+                    },
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+        let fg = if sc.center_hover > 0.35 {
+            readable_foreground(hub_bg)
+        } else if sc.dark {
+            [240, 244, 250]
+        } else {
+            [15, 23, 42]
+        };
+        let icon_name = if sc.is_submenu {
+            "back"
+        } else {
+            sc.center_icon
+        };
+        vector_icons::draw_vector_icon(pm, icon_name, cx, cy, hr * 1.05, fg, 0.95);
+    }
+
+    // 3. Floating Icon Tiles (pass 1: tiles, pass 2: labels so labels sit cleanly above tiles)
+    let step = if n > 0 {
+        std::f32::consts::TAU / n as f32
+    } else {
+        0.0
+    };
+    let mut tile_centers: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(n);
+
+    for (i, tile) in sc.tiles.iter().enumerate() {
+        let h_val = tile.hover.clamp(0.0, 1.0);
+        let angle = i as f32 * step;
+        let radius = sc.layout.menu_radius * k * s;
+        let (raw_x, raw_y) = pt(cx, cy, radius, angle);
+        let tx = raw_x.round();
+        let ty = raw_y.round();
+        let tile_px =
+            (sc.layout.tile_size * k * (0.65 + 0.35 * s.min(1.0)) * (1.0 + 0.08 * h_val)).round();
+        let corner = (tile_px * 0.28).max(8.0 * k);
+        let x0 = (tx - tile_px / 2.0).round();
+        let y0 = (ty - tile_px / 2.0).round();
+        tile_centers.push((tx, ty, tile_px, angle));
+
+        // Drop shadow
+        for si in (1..=6).rev() {
+            let sp = si as f32 * 1.6 * k;
+            if let Some(p) = round_rect_path(
+                x0 - sp,
+                y0 - sp + 4.0 * k,
+                tile_px + sp * 2.0,
+                tile_px + sp * 2.0,
+                corner + sp * 0.5,
+            ) {
+                pm.fill_path(
+                    &p,
+                    &solid([0, 0, 0], 0.042),
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+
+        // Hover halo
+        if h_val > 0.03 {
+            let pad = 4.5 * k;
+            if let Some(p) = round_rect_path(
+                x0 - pad,
+                y0 - pad,
+                tile_px + pad * 2.0,
+                tile_px + pad * 2.0,
+                corner + pad * 0.5,
+            ) {
+                pm.fill_path(
+                    &p,
+                    &solid(sc.accent, 0.22 * h_val),
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+        }
+
+        // Tile body
+        let bg_rgb = lerp_rgb(surface_base, sc.accent, h_val);
+        if let Some(p) = round_rect_path(x0, y0, tile_px, tile_px, corner) {
+            if let Some(bp) = &backdrop_paint {
+                pm.fill_path(&p, bp, FillRule::Winding, Transform::identity(), None);
+            }
+            pm.fill_path(
+                &p,
+                &solid(bg_rgb, tile_alpha),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+            // Outer dark contour for separation on bright wallpapers
+            pm.stroke_path(
+                &p,
+                &solid([0, 0, 0], if sc.dark { 0.50 } else { 0.16 }),
+                &Stroke {
+                    width: 1.1 * k,
+                    ..Stroke::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
+        // Inner top-lit border
+        if let Some(inner) = round_rect_path(
+            x0 + 1.0 * k,
+            y0 + 1.0 * k,
+            (tile_px - 2.0 * k).max(2.0),
+            (tile_px - 2.0 * k).max(2.0),
+            (corner - 1.0 * k).max(2.0),
+        ) {
+            let rim_rgb = if h_val > 0.35 {
+                sc.accent
+            } else if sc.dark {
+                [255, 255, 255]
+            } else {
+                [15, 23, 42]
+            };
+            let rim_alpha = if h_val > 0.35 {
+                0.88
+            } else if sc.dark {
+                0.24
+            } else {
+                0.13
+            };
+            pm.stroke_path(
+                &inner,
+                &solid(rim_rgb, rim_alpha),
+                &Stroke {
+                    width: 1.0 * k,
+                    ..Stroke::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        }
+
+        // Tile icon
+        match tile.icon {
+            SliceIcon::Raster(img) => {
+                img.draw_into(pm, tx, ty, tile_px * 0.64, 0.98);
+            }
+            SliceIcon::Vector(id) => {
+                let fg = readable_foreground(bg_rgb);
+                vector_icons::draw_vector_icon(pm, id, tx, ty, tile_px * 0.50, fg, 0.96);
+            }
+        }
+
+        // Folder badge (bottom-right indicator pill)
+        if tile.is_folder {
+            let br = (8.5 * k).max(6.0);
+            let bx = x0 + tile_px - br * 0.35;
+            let by = y0 + tile_px - br * 0.35;
+            if let Some(bp) = PathBuilder::from_circle(bx, by, br) {
+                let badge_bg = if sc.dark {
+                    [248, 250, 252]
+                } else {
+                    [17, 24, 39]
+                };
+                let badge_fg = if sc.dark {
+                    [17, 24, 39]
+                } else {
+                    [255, 255, 255]
+                };
+                pm.fill_path(
+                    &bp,
+                    &solid(badge_bg, 0.98),
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+                pm.stroke_path(
+                    &bp,
+                    &solid(surface_base, 0.95),
+                    &Stroke {
+                        width: 1.6 * k,
+                        ..Stroke::default()
+                    },
+                    Transform::identity(),
+                    None,
+                );
+                for dx in [-2.6 * k, 0.0, 2.6 * k] {
+                    if let Some(dot) = PathBuilder::from_circle(bx + dx, by, 1.15 * k) {
+                        pm.fill_path(
+                            &dot,
+                            &solid(badge_fg, 0.95),
+                            FillRule::Winding,
+                            Transform::identity(),
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Floating Label Pills outside the wheel
+    if sc.show_labels {
+        for (i, tile) in sc.tiles.iter().enumerate() {
+            let h_val = tile.hover.clamp(0.0, 1.0);
+            let show = sc.always_show_labels || h_val > 0.03;
+            if !show {
+                continue;
+            }
+            let (tx, ty, tile_px, angle) = tile_centers[i];
+            let placement = label_placement(angle, tile_px + 8.0 * k);
+            let active = h_val > 0.35;
+            let pill_alpha = if active {
+                1.0
+            } else if sc.always_show_labels {
+                0.90
+            } else {
+                h_val
+            };
+            if pill_alpha <= 0.03 {
+                continue;
+            }
+
+            let font_px = sc.font_size * k * (0.94 + 0.06 * h_val);
+            let desc_text =
+                if active { tile.description } else { None }.filter(|d| !d.trim().is_empty());
+            let hint_text = tile.shortcut_hint.filter(|s| !s.trim().is_empty());
+
+            let lbl_w = text.width(tile.label, font_px);
+            let desc_px = (font_px * 0.80).max(9.0 * k);
+            let desc_w = desc_text.map(|d| text.width(d, desc_px)).unwrap_or(0.0);
+            let hint_px = (font_px * 0.78).max(9.0 * k);
+            let hint_w = hint_text
+                .map(|s| text.width(s, hint_px) + 12.0 * k)
+                .unwrap_or(0.0);
+
+            let pad_x = 11.0 * k;
+            let gap = if hint_text.is_some() { 6.0 * k } else { 0.0 };
+            let pill_w = (lbl_w.max(desc_w) + hint_w + gap + pad_x * 2.0).min(240.0 * k);
+            let pill_h = if desc_text.is_some() {
+                (font_px + desc_px + 14.0 * k).max(34.0 * k)
+            } else {
+                (font_px + 13.0 * k).max(25.0 * k)
+            };
+
+            let mut px = tx + placement.dx;
+            let mut py = ty + placement.dy;
+            match placement.anchor {
+                LabelAnchor::Left => {
+                    py -= pill_h / 2.0;
+                }
+                LabelAnchor::Right => {
+                    px -= pill_w;
+                    py -= pill_h / 2.0;
+                }
+                LabelAnchor::Bottom => {
+                    px -= pill_w / 2.0;
+                    py -= pill_h;
+                }
+                LabelAnchor::Top => {
+                    px -= pill_w / 2.0;
+                }
+            }
+            px = px.clamp(6.0 * k, (w - pill_w - 6.0 * k).max(6.0 * k));
+            py = py.clamp(6.0 * k, (h - pill_h - 6.0 * k).max(6.0 * k));
+
+            let pill_bg = if active {
+                lerp_rgb(surface_base, sc.accent, h_val)
+            } else if sc.dark {
+                [10, 12, 16]
+            } else {
+                [255, 255, 255]
+            };
+            let pill_fg = if active {
+                readable_foreground(pill_bg)
+            } else if sc.dark {
+                [226, 232, 240]
+            } else {
+                [15, 23, 42]
+            };
+
+            if let Some(sh) = round_rect_path(px, py + 2.0 * k, pill_w, pill_h, pill_h / 2.0) {
+                pm.fill_path(
+                    &sh,
+                    &solid([0, 0, 0], 0.30 * pill_alpha),
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+            }
+            if let Some(pp) = round_rect_path(px, py, pill_w, pill_h, pill_h / 2.0) {
+                pm.fill_path(
+                    &pp,
+                    &solid(pill_bg, 0.96 * pill_alpha),
+                    FillRule::Winding,
+                    Transform::identity(),
+                    None,
+                );
+                let border = if active {
+                    sc.accent
+                } else if sc.dark {
+                    [255, 255, 255]
+                } else {
+                    [15, 23, 42]
+                };
+                pm.stroke_path(
+                    &pp,
+                    &solid(border, if active { 0.90 } else { 0.18 } * pill_alpha),
+                    &Stroke {
+                        width: 1.0 * k,
+                        ..Stroke::default()
+                    },
+                    Transform::identity(),
+                    None,
+                );
+            }
+
+            let text_cy = if desc_text.is_some() {
+                py + pill_h * 0.36
+            } else {
+                py + pill_h * 0.50
+            };
+            let max_lbl_w = (pill_w - pad_x * 2.0 - hint_w - gap).max(20.0);
+            text.draw_left(
+                pm,
+                tile.label,
+                px + pad_x,
+                text_cy,
+                font_px,
+                max_lbl_w,
+                pill_fg,
+                pill_alpha,
+            );
+            if let Some(desc) = desc_text {
+                text.draw_left(
+                    pm,
+                    desc,
+                    px + pad_x,
+                    py + pill_h * 0.72,
+                    desc_px,
+                    (pill_w - pad_x * 2.0).max(20.0),
+                    pill_fg,
+                    0.75 * pill_alpha,
+                );
+            }
+            if let Some(hint) = hint_text {
+                let chip_h = (hint_px + 6.0 * k).max(16.0 * k);
+                let chip_w = hint_w;
+                let chip_x = px + pill_w - pad_x - chip_w;
+                let chip_y = py + (pill_h - chip_h) / 2.0;
+                if let Some(cp) = round_rect_path(chip_x, chip_y, chip_w, chip_h, 5.0 * k) {
+                    let chip_bg = if pill_fg == [15, 23, 42] {
+                        [0, 0, 0]
+                    } else {
+                        [255, 255, 255]
+                    };
+                    pm.fill_path(
+                        &cp,
+                        &solid(chip_bg, 0.14 * pill_alpha),
+                        FillRule::Winding,
+                        Transform::identity(),
+                        None,
+                    );
+                }
+                text.draw(
+                    pm,
+                    hint,
+                    chip_x + chip_w / 2.0,
+                    chip_y + chip_h / 2.0,
+                    hint_px,
+                    chip_w - 4.0 * k,
+                    pill_fg,
+                    0.85 * pill_alpha,
+                );
+            }
+        }
+    }
+
+    // 5. Context / Breadcrumb pill below the wheel
+    if let Some(ctx) = sc.context_pill.filter(|c| !c.trim().is_empty()) {
+        let ctx_px = (sc.font_size * 0.82 * k).max(10.0 * k);
+        let cw = (text.width(ctx, ctx_px) + 22.0 * k).min(w - 24.0 * k);
+        let ch = (ctx_px + 12.0 * k).max(22.0 * k);
+        let pill_x = cx - cw / 2.0;
+        let pill_y = (cy + sc.layout.menu_radius * k + sc.layout.tile_size * k * 0.5 + 54.0 * k)
+            .min(h - ch - 8.0 * k);
+        if let Some(cp) = round_rect_path(pill_x, pill_y, cw, ch, ch / 2.0) {
+            let bg = if sc.dark {
+                [10, 12, 16]
+            } else {
+                [255, 255, 255]
+            };
+            let fg = if sc.dark {
+                [210, 218, 230]
+            } else {
+                [30, 41, 59]
+            };
+            pm.fill_path(
+                &cp,
+                &solid(bg, 0.82),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+            pm.stroke_path(
+                &cp,
+                &solid(
+                    if sc.dark {
+                        [255, 255, 255]
+                    } else {
+                        [15, 23, 42]
+                    },
+                    0.14,
+                ),
+                &Stroke {
+                    width: 1.0 * k,
+                    ..Stroke::default()
+                },
+                Transform::identity(),
+                None,
+            );
+            text.draw(
+                pm,
+                ctx,
+                cx,
+                pill_y + ch / 2.0,
+                ctx_px,
+                cw - 12.0 * k,
+                fg,
+                0.90,
+            );
+        }
+    }
+}
+
+/// Orvyn monochrome Origami Orbit Vertex symbol for the system tray.
+pub fn tray_icon_pixels(size: u32, light_taskbar: bool) -> Vec<u8> {
+    let mut pm = Pixmap::new(size, size).unwrap();
+    let col = if light_taskbar {
+        [0u8, 0, 0]
+    } else {
+        [255u8, 255, 255]
+    };
+    vector_icons::draw_orvyn_symbol(
+        &mut pm,
+        size as f32 / 2.0,
+        size as f32 / 2.0,
+        size as f32,
+        col,
+        1.0,
+    );
+    pm.data().to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selection::compute_radial_layout;
+
+    #[test]
+    fn shared_renderer_draws_tiles_and_hub_cleanly() {
+        let mut pm = Pixmap::new(420, 420).unwrap();
+        let mut text = TextEngine::new();
+        let layout = compute_radial_layout(4, 320.0, 52.0, 14.0, 0.40, 800.0);
+        let i0 = SliceIcon::Vector("copy".into());
+        let i1 = SliceIcon::Vector("folder".into());
+        let i2 = SliceIcon::Vector("terminal".into());
+        let i3 = SliceIcon::Vector("globe".into());
+        let tiles = [
+            WheelTile {
+                label: "Copy",
+                description: Some("ctrl+c"),
+                icon: &i0,
+                is_folder: false,
+                shortcut_hint: None,
+                hover: 1.0,
+            },
+            WheelTile {
+                label: "Utilities",
+                description: None,
+                icon: &i1,
+                is_folder: true,
+                shortcut_hint: None,
+                hover: 0.0,
+            },
+            WheelTile {
+                label: "Terminal",
+                description: None,
+                icon: &i2,
+                is_folder: false,
+                shortcut_hint: None,
+                hover: 0.0,
+            },
+            WheelTile {
+                label: "Web",
+                description: None,
+                icon: &i3,
+                is_folder: false,
+                shortcut_hint: None,
+                hover: 0.0,
+            },
+        ];
+        let scene = Scene {
+            tiles: &tiles,
+            theme: "dark",
+            dark: true,
+            accent: [37, 99, 235],
+            opacity: 0.90,
+            blur_radius: 0.0,
+            font_size: 13.0,
+            anim: 1.0,
+            k: 1.0,
+            layout,
+            center_hover: 0.0,
+            is_submenu: false,
+            center_icon: "orvyn",
+            context_pill: Some("General"),
+            show_labels: true,
+            always_show_labels: false,
+            draw_scrim: true,
+        };
+        draw(&mut pm, None, &scene, &mut text);
+        assert!(pm.data().chunks_exact(4).any(|px| px[3] > 200));
+    }
+}

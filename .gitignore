@@ -1,0 +1,18 @@
+# Cargo build artifacts
+target/
+
+# Generated binaries & debug symbols
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+
+# Temporary, backup, and OS/editor files
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
