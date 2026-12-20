@@ -154,6 +154,7 @@ fn trigger_label(t: Trigger) -> &'static str {
         Trigger::Middle => "Middle Mouse Button",
         Trigger::XButton1 => "Custom: Mouse Back (XButton1)",
         Trigger::XButton2 => "Custom: Mouse Forward (XButton2)",
+        Trigger::ShiftRight => "Custom: Shift + Right Hold",
     }
 }
 
@@ -1210,6 +1211,8 @@ fn render_preview_wheel(pm: &mut Pixmap, rect: FRect, st: &mut DashboardState, k
         blur_radius: 0.0,
         font_size: (st.cfg.settings.font_size * scale_fit.max(0.75)).max(10.0),
         anim: 1.0,
+        anim_style: st.cfg.effective_anim_style(),
+        anim_progress: 1.0,
         k,
         layout,
         center_hover: if st.preview_center_hover { 1.0 } else { 0.0 },

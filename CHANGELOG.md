@@ -2,6 +2,30 @@
 
 All notable changes to **Orvyn** will be documented in this file.
 
+## [2.0.0] — 2026-12-20
+
+Major V2 release bringing unified File Tools, polished native UI, custom HSV Color Picker, upgraded animations, and production reliability improvements.
+
+### Added
+- **Unified File Tools:** Integrated `Overview`, `Batch`, `Activity`, `Engines`, and `Preferences` directly inside the main Orvyn window with shared execution API across the radial wheels and UI.
+- **Drag-to-Wheel Workflows:** `Shift + Drag` (Convert) and `Ctrl + Shift + Drag` (Edit) Explorer radial wheels sharing the active workspace/global accent color.
+- **Native Custom HSV Color Picker:** Replaced the Windows `ChooseColorW` dialog with an Orvyn-native modal featuring SV square, Hue slider, hex/RGB readout, quick presets, and full modal isolation.
+- **Entrance Animations:** Added distinct `Orbit` and `Fade` styles alongside refined `Bloom`, `Sweep`, `Cascade`, `Pop`, and `None`, presented in a visual card-grid selector with mini motion previews and `Replay Preview`.
+- **FFmpeg Installation Experience:** Verified `winget` detection and install flow (`Gyan.FFmpeg`) with `ffmpeg -version` verification, status feedback, and official download link fallback.
+- **Custom Trigger Recording:** Streamlined `Input & Shortcuts` around `Middle Mouse` (default), `Shift + Right Hold`, and a guided `Custom Trigger` recorder for optional mouse side buttons.
+- **Error Diagnostics & Guidance:** Multi-line wrapped error summaries with dynamic card heights, expandable technical diagnostics, `Copy Details` clipboard action, and `Open Windows Security` guidance for Controlled Folder Access blocks.
+- **Reusable QA Skill:** Added `.agents/skills/orvyn-ui-ux-qa/SKILL.md` executable UI/UX audit workflow.
+
+### Fixed
+- **Activity Banner Lifecycle:** Transient status banners auto-dismiss after 3.8–4.8s via a one-shot Win32 timer, replace older banners cleanly, include a dismiss button, and clear on page navigation.
+- **Horizontal Error Overflow:** Replaced single-line shrunk error text with constant-size word-wrapped rendering (`wrap_lines` / `draw_wrapped_left` / `draw_ellipsis_left`).
+- **Ctrl + Shift + Drag Wheel Accent:** Removed hardcoded orange override so both drag wheels respect the active workspace/global accent.
+- **File Tools Sidebar Icon & Naming:** Added custom `"file_tools"` dual-card conversion vector icon and updated remaining `"File Tools Studio"` labels to `"File Tools"`.
+- **Settings Row Consistency:** Rebuilt File Tools Preferences rows and Input compatibility toggle with consistent row containers, aligned controls, and comfortable hitboxes.
+
+### Verified
+- 114 unit and integration tests passing.
+
 ## [1.0.0] — 2026-12-16
 
 First public production release of **Orvyn**.

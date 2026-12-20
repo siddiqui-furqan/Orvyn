@@ -248,6 +248,141 @@ impl Default for ConfigV1 {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WheelAnimStyle {
+    #[default]
+    Bloom,
+    Sweep,
+    Cascade,
+    Pop,
+    Orbit,
+    Fade,
+    None,
+}
+
+impl WheelAnimStyle {
+    pub const ALL: &'static [WheelAnimStyle] = &[
+        WheelAnimStyle::Bloom,
+        WheelAnimStyle::Sweep,
+        WheelAnimStyle::Cascade,
+        WheelAnimStyle::Pop,
+        WheelAnimStyle::Orbit,
+        WheelAnimStyle::Fade,
+        WheelAnimStyle::None,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WheelAnimStyle::Bloom => "Bloom",
+            WheelAnimStyle::Sweep => "Sweep",
+            WheelAnimStyle::Cascade => "Cascade",
+            WheelAnimStyle::Pop => "Pop",
+            WheelAnimStyle::Orbit => "Orbit",
+            WheelAnimStyle::Fade => "Fade",
+            WheelAnimStyle::None => "None",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            WheelAnimStyle::Bloom => "Radial expansion",
+            WheelAnimStyle::Sweep => "Orbital swing-in",
+            WheelAnimStyle::Cascade => "Sequential reveal",
+            WheelAnimStyle::Pop => "Gentle scale-in",
+            WheelAnimStyle::Orbit => "Glide along ring",
+            WheelAnimStyle::Fade => "Minimal fade-in",
+            WheelAnimStyle::None => "Instant open",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimSpeed {
+    Snappy,
+    #[default]
+    Normal,
+    Relaxed,
+}
+
+impl AnimSpeed {
+    pub const ALL: &'static [AnimSpeed] = &[
+        AnimSpeed::Snappy,
+        AnimSpeed::Normal,
+        AnimSpeed::Relaxed,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AnimSpeed::Snappy => "Snappy",
+            AnimSpeed::Normal => "Normal",
+            AnimSpeed::Relaxed => "Relaxed",
+        }
+    }
+
+    pub fn factor(self) -> f32 {
+        match self {
+            AnimSpeed::Snappy => 0.6,
+            AnimSpeed::Normal => 1.0,
+            AnimSpeed::Relaxed => 1.55,
+        }
+    }
+}
+
+/// Queries Windows Personalization setting (`AppsUseLightTheme`).
+/// Returns `true` when Windows apps are configured to use Light mode.
+pub fn windows_apps_use_light_theme() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows::core::w;
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+        let mut value: u32 = 0;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let status = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut value as *mut u32).cast()),
+            Some(&mut size),
+        );
+        status.is_ok() && value != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Queries Windows accessibility setting (`SPI_GETCLIENTAREAANIMATION`).
+/// Returns `false` when the user disabled "Animation effects" in Windows Settings.
+pub fn windows_allows_animations() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        };
+        let mut enabled: i32 = 1;
+        let ok = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&mut enabled as *mut i32).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        if ok.is_ok() {
+            enabled != 0
+        } else {
+            true
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct SettingsV1 {
@@ -269,6 +404,10 @@ pub struct SettingsV1 {
     pub font_family: String,
     pub anim_open_ms: u64,
     pub anim_close_ms: u64,
+    pub wheel_animation: WheelAnimStyle,
+    pub anim_speed: AnimSpeed,
+    pub hub_spin: HubSpin,
+    pub hover_glow: bool,
     pub show_icons: bool,
     pub show_labels: bool,
     pub always_show_labels: bool,
@@ -299,6 +438,10 @@ impl Default for SettingsV1 {
             font_family: "seguisb.ttf".into(),
             anim_open_ms: 200,
             anim_close_ms: 130,
+            wheel_animation: WheelAnimStyle::Bloom,
+            anim_speed: AnimSpeed::Normal,
+            hub_spin: HubSpin::Once,
+            hover_glow: true,
             show_icons: true,
             show_labels: true,
             always_show_labels: false,
@@ -312,12 +455,33 @@ impl Default for SettingsV1 {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HubSpin {
+    Off,
+    #[default]
+    Once,
+    Always,
+}
+
+impl HubSpin {
+    pub const ALL: &'static [HubSpin] = &[HubSpin::Off, HubSpin::Once, HubSpin::Always];
+    pub fn label(self) -> &'static str {
+        match self {
+            HubSpin::Off => "Still",
+            HubSpin::Once => "Once",
+            HubSpin::Always => "Spin",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Trigger {
     XButton1,
     XButton2,
     Middle,
+    ShiftRight,
 }
 impl Default for Trigger {
     fn default() -> Self {
@@ -330,6 +494,7 @@ impl Trigger {
             Self::XButton1 => "xbutton1",
             Self::XButton2 => "xbutton2",
             Self::Middle => "middle",
+            Self::ShiftRight => "shift_right",
         }
     }
 }
@@ -847,6 +1012,7 @@ fn migrate_legacy(legacy: LegacyConfig) -> (ConfigV1, Vec<Diagnostic>) {
         "xbutton1" | "back" => Trigger::XButton1,
         "xbutton2" | "forward" => Trigger::XButton2,
         "middle" => Trigger::Middle,
+        "shift_right" => Trigger::ShiftRight,
         other => {
             diagnostics.push(diag(
                 "general.trigger",
@@ -1030,6 +1196,7 @@ fn stable_id(kind: &str, index: usize, material: &str) -> String {
 pub const THEME_PRESETS: &[(&str, &str, &str)] = &[
     ("dark", "Dark Glass", "#0A84FF"),
     ("light", "Frosted Light", "#007AFF"),
+    ("system", "Match Windows", "#2563EB"),
     ("midnight", "Midnight Indigo", "#5E5CE6"),
     ("crimson", "Crimson Carbon", "#FF375F"),
     ("emerald", "Emerald Glass", "#30D158"),
@@ -1357,11 +1524,24 @@ impl ConfigV1 {
         vec![general, gaming, work, streaming]
     }
 
-    pub fn effective_theme(&self) -> &str {
+    pub fn raw_theme(&self) -> &str {
         self.active_workspace_ref()
             .theme
             .as_deref()
             .unwrap_or(&self.settings.theme)
+    }
+
+    pub fn effective_theme(&self) -> &str {
+        let raw = self.raw_theme();
+        if raw.eq_ignore_ascii_case("system") {
+            if windows_apps_use_light_theme() {
+                "light"
+            } else {
+                "dark"
+            }
+        } else {
+            raw
+        }
     }
 
     pub fn effective_accent_rgb(&self) -> [u8; 3] {
@@ -1375,6 +1555,34 @@ impl ConfigV1 {
 
     pub fn effective_dark(&self) -> bool {
         !self.effective_theme().eq_ignore_ascii_case("light")
+    }
+
+    pub fn effective_anim_style(&self) -> WheelAnimStyle {
+        if self.settings.reduced_motion || !windows_allows_animations() {
+            WheelAnimStyle::None
+        } else {
+            self.settings.wheel_animation
+        }
+    }
+
+    pub fn effective_open_ms(&self) -> u64 {
+        if self.effective_anim_style() == WheelAnimStyle::None {
+            0
+        } else {
+            ((self.settings.anim_open_ms as f32) * self.settings.anim_speed.factor())
+                .round()
+                .max(0.0) as u64
+        }
+    }
+
+    pub fn effective_close_ms(&self) -> u64 {
+        if self.effective_anim_style() == WheelAnimStyle::None {
+            0
+        } else {
+            ((self.settings.anim_close_ms as f32) * self.settings.anim_speed.factor())
+                .round()
+                .max(0.0) as u64
+        }
     }
 
     pub fn effective_size(&self) -> f32 {
@@ -2453,5 +2661,61 @@ chord = "ctrl+v"
         assert!(validate_action_url("ms-settings:../../bad").is_err());
         assert!(validate_action_url("https://").is_err());
         assert!(validate_action_url("").is_err());
+    }
+
+    #[test]
+    fn sprint_a_config_migration_and_round_trip() {
+        // Older TOML without wheel_animation or anim_speed should migrate with safe defaults
+        let old_toml = r#"
+schema_version = 2
+active_workspace = "general"
+trigger = "middle"
+
+[settings]
+theme = "system"
+anim_open_ms = 200
+anim_close_ms = 130
+reduced_motion = false
+
+[[workspaces]]
+id = "general"
+name = "General"
+slices = []
+"#;
+        let mut cfg: ConfigV1 = toml::from_str(old_toml).expect("old config should deserialize");
+        assert_eq!(cfg.settings.theme, "system");
+        assert_eq!(cfg.settings.wheel_animation, WheelAnimStyle::Bloom);
+        assert_eq!(cfg.settings.anim_speed, AnimSpeed::Normal);
+        assert!(valid_theme("system"));
+
+        // Verify effective theme resolves to concrete light or dark
+        let eff = cfg.effective_theme();
+        assert!(eff == "dark" || eff == "light");
+
+        // Verify speed scaling and reduced-motion override
+        cfg.settings.wheel_animation = WheelAnimStyle::Sweep;
+        cfg.settings.anim_speed = AnimSpeed::Snappy;
+        assert_eq!(
+            (200.0 * cfg.settings.anim_speed.factor()).round() as u64,
+            120
+        );
+        cfg.settings.anim_speed = AnimSpeed::Relaxed;
+        assert_eq!(
+            (200.0 * cfg.settings.anim_speed.factor()).round() as u64,
+            310
+        );
+        cfg.settings.reduced_motion = true;
+        assert_eq!(cfg.effective_anim_style(), WheelAnimStyle::None);
+        assert_eq!(cfg.effective_open_ms(), 0);
+        assert_eq!(cfg.effective_close_ms(), 0);
+
+        // Verify full TOML round-trip persistence
+        cfg.settings.reduced_motion = false;
+        cfg.settings.wheel_animation = WheelAnimStyle::Cascade;
+        let saved = toml::to_string(&cfg).expect("serialize");
+        let reloaded: ConfigV1 = toml::from_str(&saved).expect("deserialize");
+        assert_eq!(reloaded.settings.theme, "system");
+        assert_eq!(reloaded.settings.wheel_animation, WheelAnimStyle::Cascade);
+        assert_eq!(reloaded.settings.anim_speed, AnimSpeed::Relaxed);
     }
 }

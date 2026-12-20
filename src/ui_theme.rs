@@ -906,3 +906,145 @@ pub fn draw_info_badge(
     };
     text.draw(pm, "i", cx, cy, radius * 1.35, radius * 2.0, fg, 0.96);
 }
+
+/// Load Orvyn's embedded application icon (resource ID 1) and apply both big and small
+/// icons via `WM_SETICON` so title bars, taskbar, and Alt+Tab always display the crisp icon.
+pub unsafe fn apply_window_app_icon(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, LoadImageW, SendMessageW, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON,
+        LR_DEFAULTSIZE, LR_SHARED, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, WM_SETICON,
+    };
+
+    let hinst = GetModuleHandleW(None).unwrap_or_default();
+    let cx_big = GetSystemMetrics(SM_CXICON).max(32);
+    let cy_big = GetSystemMetrics(SM_CYICON).max(32);
+    let cx_sm = GetSystemMetrics(SM_CXSMICON).max(16);
+    let cy_sm = GetSystemMetrics(SM_CYSMICON).max(16);
+
+    if let Ok(h) = LoadImageW(
+        hinst,
+        PCWSTR(1 as *const u16),
+        IMAGE_ICON,
+        cx_big,
+        cy_big,
+        LR_SHARED,
+    ) {
+        let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(h.0 as isize));
+    } else if let Ok(h) = LoadImageW(
+        hinst,
+        PCWSTR(1 as *const u16),
+        IMAGE_ICON,
+        0,
+        0,
+        LR_DEFAULTSIZE | LR_SHARED,
+    ) {
+        let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(h.0 as isize));
+    }
+
+    if let Ok(h) = LoadImageW(
+        hinst,
+        PCWSTR(1 as *const u16),
+        IMAGE_ICON,
+        cx_sm,
+        cy_sm,
+        LR_SHARED,
+    ) {
+        let _ = SendMessageW(
+            hwnd,
+            WM_SETICON,
+            WPARAM(ICON_SMALL as usize),
+            LPARAM(h.0 as isize),
+        );
+    } else {
+        let icon = windows::Win32::UI::WindowsAndMessaging::LoadIconW(hinst, PCWSTR(1 as *const u16))
+            .unwrap_or(HICON::default());
+        if !icon.is_invalid() {
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETICON,
+                WPARAM(ICON_SMALL as usize),
+                LPARAM(icon.0 as isize),
+            );
+        }
+    }
+}
+
+/// Load the shared app `(big_icon, small_icon)` handles for `WNDCLASSEXW`.
+pub unsafe fn load_class_app_icons(
+    hinst: windows::Win32::Foundation::HINSTANCE,
+) -> (
+    windows::Win32::UI::WindowsAndMessaging::HICON,
+    windows::Win32::UI::WindowsAndMessaging::HICON,
+) {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, LoadIconW, LoadImageW, HICON, IMAGE_ICON, LR_SHARED, SM_CXICON,
+        SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+    };
+
+    let big = LoadImageW(
+        hinst,
+        PCWSTR(1 as *const u16),
+        IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON).max(32),
+        GetSystemMetrics(SM_CYICON).max(32),
+        LR_SHARED,
+    )
+    .map(|h| HICON(h.0))
+    .unwrap_or_else(|_| LoadIconW(hinst, PCWSTR(1 as *const u16)).unwrap_or_default());
+
+    let small = LoadImageW(
+        hinst,
+        PCWSTR(1 as *const u16),
+        IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON).max(16),
+        GetSystemMetrics(SM_CYSMICON).max(16),
+        LR_SHARED,
+    )
+    .map(|h| HICON(h.0))
+    .unwrap_or(big);
+
+    (big, small)
+}
+
+/// Open the native Windows Color Picker dialog (`ChooseColorW`), returning `Some([r, g, b])`
+/// when the user clicks OK or `None` if cancelled.
+pub unsafe fn pick_color_dialog(
+    owner: windows::Win32::Foundation::HWND,
+    initial: [u8; 3],
+) -> Option<[u8; 3]> {
+    use std::cell::RefCell;
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::UI::Controls::Dialogs::{
+        ChooseColorW, CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW,
+    };
+
+    thread_local! {
+        static CUSTOM_COLORS: RefCell<[COLORREF; 16]> = RefCell::new([COLORREF(0x00FFFFFF); 16]);
+    }
+
+    let init_ref = COLORREF(
+        (initial[0] as u32) | ((initial[1] as u32) << 8) | ((initial[2] as u32) << 16),
+    );
+
+    CUSTOM_COLORS.with(|cell| {
+        let mut custom = cell.borrow_mut();
+        let mut cc = CHOOSECOLORW {
+            lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
+            hwndOwner: owner,
+            rgbResult: init_ref,
+            lpCustColors: custom.as_mut_ptr(),
+            Flags: CC_FULLOPEN | CC_RGBINIT | CC_ANYCOLOR,
+            ..Default::default()
+        };
+        if ChooseColorW(&mut cc).as_bool() {
+            let c = cc.rgbResult.0;
+            Some([(c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8])
+        } else {
+            None
+        }
+    })
+}

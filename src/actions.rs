@@ -482,6 +482,7 @@ pub fn replay_click(trigger: u8) {
     let (down, up, data): (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS, u32) = match trigger {
         0 => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 1),
         1 => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 2),
+        3 => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
         _ => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
     };
     let mk = |flags: MOUSE_EVENT_FLAGS| INPUT {

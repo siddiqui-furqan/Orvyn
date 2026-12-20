@@ -301,20 +301,67 @@ fn write_disk_cache(key: &str, img: &IconImage) {
     let _ = std::fs::write(cache_file_for(key), &buf);
 }
 
+/// Remove any cached in-memory or on-disk icon entry for `path` (e.g. after the user picks a
+/// custom PNG/ICO file or replaces an existing icon on disk).
+pub fn invalidate_file_icon_cache(path: &Path) {
+    let key = format!("file:{}", path.to_string_lossy().to_ascii_lowercase());
+    if let Ok(mut guard) = cache().lock() {
+        guard.entries.remove(&key);
+        guard.in_flight.remove(&key);
+    }
+    let _ = std::fs::remove_file(cache_file_for(&key));
+}
+
+fn decode_custom_image_file(path: &Path) -> Option<IconImage> {
+    let img = image::open(path).ok()?;
+    let w = img.width();
+    let h = img.height();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let resized = if w > 128 || h > 128 {
+        img.resize(128, 128, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let rgba = resized.to_rgba8();
+    let (rw, rh) = rgba.dimensions();
+    let mut premul = Vec::with_capacity((rw * rh * 4) as usize);
+    for px in rgba.pixels() {
+        let a = px[3] as f32 / 255.0;
+        premul.push((px[0] as f32 * a).round() as u8);
+        premul.push((px[1] as f32 * a).round() as u8);
+        premul.push((px[2] as f32 * a).round() as u8);
+        premul.push(px[3]);
+    }
+    Some(IconImage {
+        width: rw,
+        height: rh,
+        rgba: premul,
+    })
+}
+
 fn load_or_extract_file_icon(key: &str, path: &Path) -> Option<IconImage> {
     if let Some(cached) = read_disk_cache(key) {
         return Some(cached);
     }
 
-    if path
+    let ext = path
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("png"))
-    {
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if matches!(ext.as_str(), "png" | "ico") {
+        if let Some(img) = decode_custom_image_file(path) {
+            write_disk_cache(key, &img);
+            return Some(img);
+        }
         if let Ok(bytes) = std::fs::read(path) {
-            if let Ok(pm) = Pixmap::decode_png(&bytes) {
-                let img = IconImage::from_pixmap(&pm);
-                write_disk_cache(key, &img);
+            if let Some(img) = decode_png_or_ico(&bytes) {
+                if img.width <= 256 && img.height <= 256 {
+                    write_disk_cache(key, &img);
+                }
                 return Some(img);
             }
         }
@@ -378,7 +425,7 @@ fn http_get_bytes(
     timeout_ms: i32,
 ) -> Option<Vec<u8>> {
     unsafe {
-        let ua = wide("Orvyn/0.1");
+        let ua = wide(&format!("Orvyn/{}", crate::config::APP_VERSION));
         let h_session = WinHttpOpen(
             PCWSTR(ua.as_ptr()),
             WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,

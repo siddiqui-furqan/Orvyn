@@ -6,189 +6,167 @@
   </picture>
 </p>
 
-<h3 align="center">Orvyn — A lightweight radial launcher for Windows.</h3>
-<p align="center"><em>Your desktop. Your actions. One gesture.</em></p>
+<h3 align="center">A lightweight, native Windows radial launcher and local file toolkit built with Rust.</h3>
 
 <p align="center">
-  <a href="https://github.com/siddiqui-furqan/Orvyn/releases/latest">Download Latest Release</a> ·
-  <a href="#installation">Installation</a> ·
-  <a href="#usage-guide">Usage Guide</a> ·
-  <a href="#development">Build from Source</a> ·
+  <a href="https://github.com/siddiqui-furqan/Orvyn/releases/tag/v2.0.0"><strong>Orvyn v2.0.0</strong></a> ·
+  <a href="https://github.com/siddiqui-furqan/Orvyn/releases/download/v2.0.0/Orvyn-Setup-V2.exe">Download Installer</a> ·
+  <a href="https://github.com/siddiqui-furqan/Orvyn/releases/download/v2.0.0/Orvyn-V2-Portable.zip">Download Portable</a> ·
+  <a href="https://github.com/siddiqui-furqan/Orvyn/releases/download/v2.0.0/SHA256SUMS.txt">SHA-256</a> ·
   <a href="LICENSE">MIT License</a>
 </p>
 
 ---
 
-**Orvyn** brings your everyday shortcuts, applications, files, websites, and workspaces into a fast radial menu triggered by a mouse gesture or hotkey. It runs as a single native Windows process written in Rust and Win32, resting quietly in the system tray until you call it.
+**Orvyn** brings your everyday apps, shortcuts, workspaces, and local file operations into a fast radial menu triggered by a single mouse gesture or hotkey. It runs as a single native Windows executable powered by **Rust, Win32, `tiny-skia`, and `fontdue`**—with no Electron, WebView, Node.js, or background services.
 
 ## Screenshots
 
-| Radial Wheel | Nested Folder |
+| Home Dashboard | Wheel Editor |
 | :---: | :---: |
-| ![Orvyn Radial Wheel](docs/screenshots/radial-wheel.png) | ![Orvyn Nested Radial Folder](docs/screenshots/nested-radial-wheel.png) |
-| Floating circular icon tiles, radial scrim, and outside label pill | Multi-level folders with a center Back hub and extracted native icons |
+| ![Orvyn V2 Home Dashboard](docs/screenshots/dashboard.png) | ![Orvyn V2 Wheel Editor](docs/screenshots/settings-slices.png) |
+| Live wheel preview, workspace pills, and quick actions dock | Clean Basic & Action tabs, icon modes, and slice management |
 
-| Main Dashboard | Wheel & Slice Editor |
+| Workspaces | Appearance & Themes |
 | :---: | :---: |
-| ![Orvyn Dashboard](docs/screenshots/dashboard.png) | ![Orvyn Slice Editor](docs/screenshots/settings-slices.png) |
-| Status diagnostics, workspace switcher, and live wheel preview | Drag-and-drop reordering, nested folders, shortcut recorder, and icon picker |
+| ![Orvyn V2 Workspaces](docs/screenshots/settings-workspaces.png) | ![Orvyn V2 Appearance](docs/screenshots/settings-appearance.png) |
+| Separate wheels per context with custom accents and hotkeys | Obsidian (dark), Alabaster (light), wheel tint, and geometry controls |
 
-| Workspaces | Appearance (Dark & Light) |
+| File Tools Overview | File Tools Preferences |
 | :---: | :---: |
-| ![Orvyn Workspaces](docs/screenshots/settings-workspaces.png) | ![Orvyn Appearance](docs/screenshots/settings-appearance.png) |
-| Separate wheel sets per context with per-workspace colors and hotkeys | Live-previewed dark/light themes, accent colors, opacity, and geometry |
+| ![Orvyn V2 File Tools Overview](docs/screenshots/file-tools-overview.png) | ![Orvyn V2 File Tools Preferences](docs/screenshots/file-tools-preferences.png) |
+| Unified drag-and-drop conversion and editing inside Orvyn | Output folder, compression quality, and notification controls |
 
 <details>
-<summary>More screenshots: First-Launch Welcome & Frosted Light Theme</summary>
+<summary>More screenshots: Animations, Color Picker, Input & FFmpeg Setup</summary>
 
-| Welcome Tour | Frosted Light Theme |
+| Entrance Animations | Native HSV Color Picker |
 | :---: | :---: |
-| ![Orvyn Welcome](docs/screenshots/welcome.png) | ![Orvyn Light Theme](docs/screenshots/settings-appearance-light.png) |
+| ![Orvyn V2 Entrance Animations](docs/screenshots/appearance-animations.png) | ![Orvyn V2 Color Picker](docs/screenshots/color-picker.png) |
+
+| Input & Custom Trigger | FFmpeg Engine Setup |
+| :---: | :---: |
+| ![Orvyn V2 Input and Shortcuts](docs/screenshots/input-shortcuts.png) | ![Orvyn V2 FFmpeg Engine](docs/screenshots/file-tools-ffmpeg.png) |
 
 </details>
 
-## Why Orvyn Exists
+## What Orvyn Does
 
-Windows desktop customization can easily become unnecessarily complicated. Users often end up installing separate utilities for docks, launchers, shortcuts, widgets, and visual tweaks—each adding background overhead, separate settings panels, and fragmented workflows. Changing how your desktop behaves starts feeling like managing half a dozen independent apps.
+Instead of juggling separate docks, shortcut tools, and file converters, Orvyn keeps everything in one lightweight tray application:
 
-I created Orvyn to explore a simpler, cohesive, and lightweight way to keep everyday actions within reach. Instead of embedding a browser engine or splitting functionality across background services, the goal is to make desktop interactions faster and cleaner inside one native Windows binary without getting in your way.
+1. **Summon a radial menu around your cursor** with a quick mouse hold or flick.
+2. **Switch workspaces** for different contexts (*General*, *Gaming*, *Work*, *Streaming*, or your own).
+3. **Drag files straight onto the wheel** in File Explorer to convert, edit, archive, or batch-process them locally.
 
-## Features
+## Core Features
 
-- **Native Rust & Win32 Architecture:** Single static native executable powered by Win32, `tiny-skia`, and `fontdue`—no Electron, WebView, Node.js, or helper daemons.
-- **Mouse-Triggered Radial Wheel:** Opens smoothly around your cursor via a low-level `WH_MOUSE_LL` trigger (default: **Middle Mouse Button**, with optional Custom Trigger support for `XButton1` / `XButton2`) on hold or flick, while passing quick clicks through unchanged.
-- **Direction & Pointer Selection:** Aim anywhere past the center hub in Direction mode, or hover directly over tiles in Pointer mode.
-- **Nested Radial Folders:** Organize tiles into multi-level radial folders (up to 4 levels deep) with an intuitive center Back hub, keyboard support, and breadcrumb context pill.
-- **Customizable Center Hub Action:** Configure the center hub to Cancel, do None, launch an app, run a shortcut, open a file/URL, or open the Workspace Picker.
-- **Multiple Workspaces:** Maintain separate radial wheels (pre-seeded with *General*, *Gaming*, *Work*, and *Streaming*), each with custom colors, icons, sizes, and optional hotkeys.
-- **Global Hotkeys:** Optional keyboard shortcuts to open the wheel cleanly or jump straight to specific workspaces.
-- **Cohesive Icon System:**
-  - Embedded library of monochrome vector icons (`copy`, `paste`, `cut`, `undo`, `redo`, `screenshot`, `terminal`, `folder`, `browser`, `globe`, `music`, `media`, `settings`, `workspace`, `home`, `back`, and more).
-  - Asynchronous native `.exe` / `.lnk` Shell icon extraction cached on disk.
-  - Website favicon fetching over WinHTTP (when PNG/ICO favicons are served cleanly) with vector fallback.
-  - Selectable per-slice `Auto`, `Native`, `Vector`, or `Custom` file icon modes.
-- **Searchable Start Menu Discovery:** Asynchronous Start Menu app browser inside Settings to add installed Windows apps in one click.
-- **Built-in Dashboard & 8-Section Settings:** Searchable sidebar (`Ctrl+F`), visual slice/folder editor, drag-and-drop slice ordering, shortcut key recorder, inline validation, theme/opacity/blur/size sliders, reduced-motion support, and a shared live wheel preview.
-- **Portable & Installer Editions:** Isolated `data/` portable storage or per-user Windows installation with `%APPDATA%\RadialWheel\` legacy migration.
-- **Reliable Tray & Single-Instance Lifecycle:** Guided first-launch setup, silent background tray startup afterward, single-instance window forwarding, fullscreen suppression policy, and clean shutdown.
+- **Native Rust & Win32 architecture:** Single static executable (~5.4 MB) with ~87 MB working set while idle and zero browser runtime overhead.
+- **Mouse- & keyboard-triggered wheel:** Low-level `WH_MOUSE_LL` trigger (default: **Middle Mouse Button**) plus `Shift + Right Hold`, optional side buttons via **Custom Trigger**, and global hotkeys.
+- **Direction & Pointer selection:** Flick past the center hub in Direction mode, or hover directly over tiles in Pointer mode.
+- **Nested radial folders:** Organize actions into multi-level submenus with a center Back hub and keyboard navigation (`1–9`, `Backspace`, `Esc`).
+- **Multiple workspaces:** Dedicated wheel layouts, icons, accent colors, and optional hotkeys per context.
+- **Cohesive icons & theming:** Bundled monochrome vector icons, native `.exe`/`.lnk` Shell icon extraction, website favicons, custom PNG/ICO overrides, **Obsidian** (dark) & **Alabaster** (light) themes, and a native **HSV Color Picker**.
+- **Entrance animations:** Seven distinct motion styles (`Bloom`, `Sweep`, `Cascade`, `Pop`, `Orbit`, `Fade`, `None`) with reduced-motion support and live `Replay Preview`.
+- **Wheel Editor & Start Menu discovery:** Visual Basic/Action editor, drag-and-drop reordering, shortcut recorder, Start Menu app browser, and global search (`Ctrl+F`).
+
+## File Tools
+
+Built directly inside Orvyn (`Overview`, `Batch`, `Activity`, `Engines`, `Preferences`):
+
+- **Images:** Convert between `PNG`, `JPG`, `WebP`, `BMP`, `TIFF`, `ICO`, and `PDF`; resize, crop, rotate (`90°`/`180°`/`270°`), flip, watermark, and strip EXIF metadata.
+- **PDFs:** Image-to-PDF conversion, merge, split, and rotate pages.
+- **Archives:** Create, inspect, and extract `ZIP` (built-in) and `7-Zip` formats (via bundled `7z.exe` separate child process).
+- **Subtitles & structured data:** `SRT`/`VTT` and `CSV`/`JSON` conversions.
+- **Drag-to-wheel workflows:** `Shift + Drag` opens the **Convert** wheel and `Ctrl + Shift + Drag` opens the **Edit** wheel—both inheriting your active workspace accent color.
+- **Activity & diagnostics:** Live progress, cancel/retry, collision-safe filenames, persistent job history, auto-dismissing status banners, wrapped multi-line error cards, `Copy Details`, and `Open Windows Security` guidance for protected folders.
 
 ## Installation
 
-Download the latest release files from the [GitHub Releases page](https://github.com/siddiqui-furqan/Orvyn/releases):
+### Windows Installer (Recommended)
 
-### Option A: Portable Edition ([Orvyn-Portable-V1.zip](https://github.com/siddiqui-furqan/Orvyn/releases/download/v1.0.0/Orvyn-Portable-V1.zip))
+1. Download [`Orvyn-Setup-V2.exe`](https://github.com/siddiqui-furqan/Orvyn/releases/download/v2.0.0/Orvyn-Setup-V2.exe) from the [v2.0.0 release](https://github.com/siddiqui-furqan/Orvyn/releases/tag/v2.0.0).
+2. Run the installer (per-user install under `%LOCALAPPDATA%\Programs\Orvyn`—no administrator privileges required).
+3. Launch Orvyn from the Start Menu or optional desktop shortcut.
+4. Your configuration and data in `%APPDATA%\Orvyn\` are preserved across upgrades and uninstalls.
 
-Recommended if you want zero installation steps or want to keep Orvyn on a sync/USB drive.
+### Portable Edition
 
-1. Download `Orvyn-Portable-V1.zip` from Releases.
-2. Extract the archive to a writable folder of your choice.
-3. Run `orvyn.exe`.
-4. Complete the short Guided Tour (choose a starting workspace and optional startup preference).
-5. Hold your configured trigger button (default: **Middle Mouse Button**) for 180 ms (or flick 26 px) to open the wheel.
+1. Download [`Orvyn-V2-Portable.zip`](https://github.com/siddiqui-furqan/Orvyn/releases/download/v2.0.0/Orvyn-V2-Portable.zip).
+2. Extract to any writable folder.
+3. Run `orvyn.exe`. All settings and job history stay isolated inside `<exe_dir>/data/`.
 
-### Option B: Windows Installer ([Orvyn-Setup-V1.exe](https://github.com/siddiqui-furqan/Orvyn/releases/download/v1.0.0/Orvyn-Setup-V1.exe))
+Verify downloads anytime against [`SHA256SUMS.txt`](https://github.com/siddiqui-furqan/Orvyn/releases/download/v2.0.0/SHA256SUMS.txt).
 
-Recommended for standard per-user Windows integration. Requires **no administrator privileges** by default.
+## Basic Usage & Gestures
 
-1. Download `Orvyn-Setup-V1.exe` from Releases.
-2. Run the setup wizard (choose optional Desktop shortcut or Launch-with-Windows task if desired).
-3. Launch **Orvyn** or **Orvyn Settings** from the Start Menu.
-4. Upgrading runs cleanly without overwriting your configuration; uninstalling removes program files and shortcuts while preserving your configuration folder.
+| Action | Default Gesture |
+| :--- | :--- |
+| Open radial launcher wheel | Hold **Middle Mouse Button** (or flick) |
+| Alternative trigger | **Shift + Right Hold** (configurable in *Input & Shortcuts*) |
+| Optional side buttons | Record via *Input & Shortcuts → Custom Trigger…* |
+| Convert dragged files | **Shift + Drag** from File Explorer |
+| Edit dragged files | **Ctrl + Shift + Drag** from File Explorer |
+| Navigate open wheel | Mouse aim / `1–9` / `Backspace` (parent) / `Esc` (close) |
+| Global search in app | `Ctrl + F` |
 
-### Configuration Storage Locations
+Quick clicks on your trigger button pass through unchanged to normal applications.
 
-Orvyn keeps Portable and Installed data strictly separated so the two editions never overwrite each other:
+## System Requirements
 
-| Mode | Activation Condition | Settings & Icon Cache Location |
-| :--- | :--- | :--- |
-| **Portable** | `portable.flag`, `data/` folder, `--portable`, or `ORVYN_PORTABLE=1` beside `orvyn.exe` | `<portable-folder>\data\config.toml` and `icon_cache\` *(falls back to AppData with a warning only if the folder is read-only)* |
-| **Installed** | Default when not in Portable mode | `%APPDATA%\Orvyn\config.toml` and `icon_cache\` |
+- **OS:** Windows 10 or Windows 11 (x64)
+- **Runtime dependencies:** None (static native binary)
+- **Optional:** [FFmpeg](https://ffmpeg.org/) for audio/video conversion and trimming
 
-> Existing configurations found in `%APPDATA%\RadialWheel\config.toml` are automatically migrated to `%APPDATA%\Orvyn\config.toml` on first launch in Installed mode while leaving the original file untouched.
+## Optional Engines & Dependencies
 
-## Usage Guide
+- **Built-in (offline, MIT):** Image processing, PDF operations, ZIP archives, subtitles, structured data, and file hashing work immediately with zero extra setup.
+- **7-Zip (separate LGPL binary):** Bundled alongside the portable and installer editions as `7z.exe` / `7z.dll` (never statically linked) for extended archive support.
+- **FFmpeg (optional, not bundled):** Enables audio/video conversion, trimming, and media operations. Install it directly from **File Tools → Engines → Install FFmpeg** (uses official `winget` package `Gyan.FFmpeg` and verifies `ffmpeg -version`), or download it from [ffmpeg.org](https://ffmpeg.org/download.html).
 
-1. **Open the Wheel:** Press and hold **Middle Mouse Button** for ~180 ms—or flick the pointer while holding—anywhere on screen. Quick clicks pass through normally.
-2. **Select an Action:** Move toward the action tile you want and release the mouse button.
-3. **Use Nested Folders:** Aim at any folder tile (marked with a small badge) and release; the folder stays open interactively. Click any child tile, press `Right`/`Left`/`Home`/`Enter`, click the center hub, or press `Backspace`/`Esc` to return or close.
-4. **Switch Workspaces:** Scroll the mouse wheel while the menu is open, press number keys `1–9`, select a Workspace Picker tile, or configure a global hotkey in **Settings → Workspaces**.
-5. **Customize Tiles & Icons:** Open **Settings** from the Dashboard or tray menu (`Orvyn Settings`), open **Wheel & Slices**, pick an Action Type (`Keys`, `App`, `File`, `URL`, `Folder`, `Space`, `Picker`), and click **Icon Picker** to choose from built-in vector icons or a custom `.png`/`.ico`/`.exe`.
-6. **Configure Startup:** Toggle *Start with Windows* and *Show dashboard on every launch* in the Dashboard or **System & Startup**.
-7. **Exit Orvyn:** Closing the Dashboard or Settings keeps Orvyn active in the system tray. Right-click the Orvyn tray icon and choose **Quit** (or click **Quit Orvyn** in the Dashboard) to exit completely.
+See [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) for full dependency and license details.
 
-## Performance
+## Privacy & Local Processing
 
-Orvyn is built directly against native Windows APIs in Rust rather than Electron, Tauri, or WebView2, keeping static size small (~2 MB `orvyn.exe` compiled with LTO and symbol stripping) and avoiding persistent idle polling when no wheel or settings window is open.
+Orvyn processes all files, shortcuts, and settings **locally on your computer**:
 
-- **Measured on local verification run** *(Windows 10/11 x86_64 desktop, 2560×1440 display at 150% DPI scaling, Portable build `Orvyn-Portable-v0.1.0`, measured via `TotalProcessorTime` over 2-second idle intervals and `WorkingSet64`)*:
-  - **Idle CPU while in tray:** `0.00%` (typical; one transition run measured `0.78%` immediately post-wheel close before timers settled)
-  - **Working set memory:** ~`31 MB` idle in tray after onboarding; ~`57–60 MB` after loading Start Menu discovery, overlay buffers, and live previews
-  - **Wheel hotkey open latency:** ~`105–113 ms` window appearance time via global hotkey (`SetWindowPos` + initial frame render)
-  - **Installer & portable footprint:** `2,071,552` bytes standalone executable (`998,888` bytes Portable ZIP, `2,811,584` bytes Installer EXE)
+- No telemetry, analytics, accounts, or cloud uploads.
+- File conversions run strictly on-device.
+- Network requests occur only when fetching a website favicon for a URL slice you explicitly configure (or when you click *Install FFmpeg* via `winget`).
 
-*Actual resource usage and latency vary by Windows version, display DPI/resolution, number of cached application icons, and system load.*
+## Building from Source
 
-## Development
-
-### Prerequisites
-
-- **Windows 10 / 11 (x86_64)**
-- **Rust toolchain** configured for GNU static CRT (`x86_64-pc-windows-gnu`, see `.cargo/config.toml`) + MinGW-w64 (`x86_64-w64-mingw32-gcc` and `windres`)
-- **Inno Setup 6** (`ISCC.exe`) *(optional — only needed to compile `Orvyn-Setup-V1.exe`)*
-
-### Build, Test & Package
+Requirements: **Rust** (`x86_64-pc-windows-gnu` target), **MinGW-w64** (`x86_64-w64-mingw32-gcc` and `windres` in `PATH`), and optionally **Inno Setup 6** for the installer.
 
 ```powershell
-# Format & static checks
-cargo fmt --check
-cargo check
-
-# Run the unit test suite (87 tests)
-cargo test
-
-# Build optimized release binary -> target/x86_64-pc-windows-gnu/release/orvyn.exe
+cargo test -- --test-threads=1
 cargo build --release
-
-# Build Portable ZIP -> ../Releases/V1/Orvyn-Portable-V1.zip
-.\scripts\build-portable.ps1
-
-# Build Windows Installer -> ../Releases/V1/Orvyn-Setup-V1.exe
-.\scripts\build-installer.ps1
 ```
 
-### Project Structure
+To package the portable edition and installer:
 
-```text
-Orvyn/
-├── assets/branding/      # Brand guide, SVG/PNG logo & symbol masters, .ico, .rc, .manifest
-├── docs/                 # Packaging guide, architecture, roadmap, and screenshots
-├── packaging/            # Portable README and Inno Setup (.iss) installer definition
-├── scripts/              # Portable ZIP and Inno Setup build scripts
-├── src/
-│   ├── main.rs           # Entry point, single-instance forwarding, tray & overlay loop
-│   ├── mouse_hook.rs     # Zero-allocation low-level WH_MOUSE_LL hook & fallback queue
-│   ├── gesture.rs        # Pure deterministic gesture state machine
-│   ├── runtime.rs        # Gesture transition router
-│   ├── selection.rs      # Radial layout math & Direction/Pointer hit testing
-│   ├── render.rs         # Shared tiny-skia/fontdue wheel renderer
-│   ├── actions.rs        # Shortcut parser, SendInput, ShellExecuteW, CreateProcessW
-│   ├── config.rs         # Schema v2, validation, backup migration & storage modes
-│   ├── hotkeys.rs        # Global RegisterHotKey planner & conflict detector
-│   ├── discovery.rs      # Asynchronous Start Menu shortcut scanner
-│   ├── icons.rs          # Shell icon extraction, WinHTTP favicons & cache
-│   ├── vector_icons.rs   # Embedded monochrome vector paths & brand PNGs
-│   ├── monitor.rs        # Multi-monitor work area, PerMonitorV2 DPI & clamping
-│   ├── ui_theme.rs       # Shared palettes, buttons, sliders, toggles, ComCtl6 ActCtx
-│   ├── dashboard_ui.rs   # Welcome tour & main Dashboard window
-│   ├── settings_ui.rs    # 8-section Settings window & live wheel preview
-│   └── toast_ui.rs       # Non-blocking layered status toasts
-└── tests/fixtures/       # Schema migration and recovery TOML test fixtures
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_release_v2.ps1
 ```
 
-Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md), [Architecture](docs/development/architecture.md), and the [Roadmap](docs/ROADMAP.md) before opening a pull request.
+## Troubleshooting
 
-## License
+### Windows Controlled Folder Access blocks saving files
 
-Orvyn is **free and open-source software** licensed under the **MIT License** — see [LICENSE](LICENSE).
+If Windows Defender Controlled Folder Access protects folders such as `Pictures`, `Documents`, or `Desktop`, Orvyn cannot write converted outputs there until permitted. Orvyn will report *"Windows protected this folder from modification."* with two safe options:
 
-For third-party Rust crate licenses and acknowledgments, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+1. **Choose a different output folder** (for example, `Downloads`) in **File Tools → Preferences**.
+2. **Allow Orvyn in Windows Security:** open *Virus & threat protection → Ransomware protection → Allow an app through Controlled folder access*, then add your `orvyn.exe` executable if you trust it.
+
+### Mouse trigger does not fire inside elevated apps
+
+Windows prevents non-elevated processes from receiving hooks over administrator windows unless Orvyn is run at matching privileges.
+
+### Trigger conflicts with an app
+
+Switch to **Shift + Right Hold** or record a **Custom Trigger** in *Input & Shortcuts*, or configure fullscreen suppression (`Pause Fullscreen` / `Pause Games`).
+
+## Contributing & License
+
+Contributions are welcome! Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. Security reports can follow [`SECURITY.md`](SECURITY.md).
+
+Licensed under the [MIT License](LICENSE).

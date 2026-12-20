@@ -3,83 +3,193 @@ use crate::selection::{label_placement, LabelAnchor, RadialLayout};
 use crate::vector_icons::{self, push_round_rect};
 use fontdue::{Font, FontSettings, Metrics};
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 use tiny_skia::*;
 
 // ---------------------------------------------------------------- text
 
+// Embedded General Sans static TTF faces (ITF Free Font License 2.0 — see assets/fonts/GeneralSans-FFL.txt)
+const GENERAL_SANS_REGULAR: &[u8] = include_bytes!("../assets/fonts/GeneralSans-Regular.ttf");
+const GENERAL_SANS_MEDIUM: &[u8] = include_bytes!("../assets/fonts/GeneralSans-Medium.ttf");
+const GENERAL_SANS_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/GeneralSans-Semibold.ttf");
+
+// Optional legacy Manrope static TTF faces (SIL Open Font License 1.1 — see assets/fonts/Manrope-OFL.txt)
+const MANROPE_REGULAR: &[u8] = include_bytes!("../assets/fonts/Manrope-Regular.ttf");
+const MANROPE_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Manrope-Medium.ttf");
+const MANROPE_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Manrope-SemiBold.ttf");
+
+fn shared_general_sans() -> (Option<Arc<Font>>, Option<Arc<Font>>, Option<Arc<Font>>) {
+    static GS: OnceLock<(Option<Arc<Font>>, Option<Arc<Font>>, Option<Arc<Font>>)> = OnceLock::new();
+    GS.get_or_init(|| {
+        (
+            Font::from_bytes(GENERAL_SANS_REGULAR, FontSettings::default())
+                .ok()
+                .map(Arc::new),
+            Font::from_bytes(GENERAL_SANS_SEMIBOLD, FontSettings::default())
+                .ok()
+                .map(Arc::new),
+            Font::from_bytes(GENERAL_SANS_MEDIUM, FontSettings::default())
+                .ok()
+                .map(Arc::new),
+        )
+    })
+    .clone()
+}
+
+fn shared_manrope() -> (Option<Arc<Font>>, Option<Arc<Font>>, Option<Arc<Font>>) {
+    static MR: OnceLock<(Option<Arc<Font>>, Option<Arc<Font>>, Option<Arc<Font>>)> = OnceLock::new();
+    MR.get_or_init(|| {
+        (
+            Font::from_bytes(MANROPE_REGULAR, FontSettings::default())
+                .ok()
+                .map(Arc::new),
+            Font::from_bytes(MANROPE_SEMIBOLD, FontSettings::default())
+                .ok()
+                .map(Arc::new),
+            Font::from_bytes(MANROPE_MEDIUM, FontSettings::default())
+                .ok()
+                .map(Arc::new),
+        )
+    })
+    .clone()
+}
+
+fn shared_fallback_font() -> Option<Arc<Font>> {
+    static FB: OnceLock<Option<Arc<Font>>> = OnceLock::new();
+    FB.get_or_init(|| load_system_font(&["segoeui.ttf", "seguisb.ttf", "arial.ttf"]).map(Arc::new))
+        .clone()
+}
+
 pub struct TextEngine {
-    font: Option<Font>,
+    font: Option<Arc<Font>>,
+    font_heading: Option<Arc<Font>>,
+    font_mono: Option<Arc<Font>>,
+    font_fallback: Option<Arc<Font>>,
     font_name: String,
-    cache: HashMap<(char, u32), (Metrics, Vec<u8>)>,
+    cache: HashMap<(u8, char, u32), (Metrics, Vec<u8>)>,
+}
+
+fn load_system_font(candidates: &[&str]) -> Option<Font> {
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+    for name in candidates {
+        let path = format!("{}\\Fonts\\{}", windir, name);
+        if let Ok(bytes) = std::fs::read(&path) {
+            if let Ok(f) = Font::from_bytes(bytes, FontSettings::default()) {
+                return Some(f);
+            }
+        }
+    }
+    None
 }
 
 impl TextEngine {
     pub fn new() -> Self {
+        let (regular, semibold, medium) = shared_general_sans();
+        let fallback = shared_fallback_font();
+
         let mut eng = TextEngine {
-            font: None,
-            font_name: String::new(),
+            font: regular,
+            font_heading: semibold,
+            font_mono: medium,
+            font_fallback: fallback,
+            font_name: "General Sans".into(),
             cache: HashMap::new(),
         };
-        eng.set_font("seguisb.ttf");
+        if eng.font.is_none() {
+            eng.set_font("segoeui.ttf");
+        }
         eng
     }
 
     pub fn set_font(&mut self, font_file: &str) {
         let requested = if font_file.trim().is_empty() {
-            "seguisb.ttf"
+            "General Sans"
         } else {
             font_file.trim()
         };
+        if requested.eq_ignore_ascii_case("general sans")
+            || requested.eq_ignore_ascii_case("generalsans")
+        {
+            let (reg, semi, med) = shared_general_sans();
+            if reg.is_some() {
+                self.font = reg;
+                self.font_heading = semi;
+                self.font_mono = med;
+                self.font_name = "General Sans".into();
+                self.cache.clear();
+                return;
+            }
+        }
+        if requested.eq_ignore_ascii_case("manrope") {
+            let (reg, semi, med) = shared_manrope();
+            if reg.is_some() {
+                self.font = reg;
+                self.font_heading = semi;
+                self.font_mono = med;
+                self.font_name = "Manrope".into();
+                self.cache.clear();
+                return;
+            }
+        }
         if self.font.is_some() && self.font_name.eq_ignore_ascii_case(requested) {
             return;
         }
-        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
         let mut candidates = vec![requested];
         for fallback in ["seguisb.ttf", "segoeui.ttf", "arial.ttf"] {
             if !fallback.eq_ignore_ascii_case(requested) {
                 candidates.push(fallback);
             }
         }
-        for name in candidates {
-            let path = format!("{}\\Fonts\\{}", windir, name);
-            if let Ok(bytes) = std::fs::read(&path) {
-                if let Ok(f) = Font::from_bytes(bytes, FontSettings::default()) {
-                    self.font = Some(f);
-                    self.font_name = requested.to_string();
-                    self.cache.clear();
-                    return;
-                }
-            }
+        if let Some(f) = load_system_font(&candidates) {
+            self.font = Some(Arc::new(f));
+            self.font_name = requested.to_string();
+            self.cache.clear();
         }
     }
 
     #[allow(dead_code)]
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
+        let primary = Font::from_bytes(bytes, FontSettings::default())
+            .ok()
+            .map(Arc::new);
         TextEngine {
-            font: Font::from_bytes(bytes, FontSettings::default()).ok(),
+            font: primary.clone(),
+            font_heading: primary,
+            font_mono: None,
+            font_fallback: shared_fallback_font(),
             font_name: String::new(),
             cache: HashMap::new(),
         }
     }
 
-    fn glyph(&mut self, ch: char, px: f32) -> Option<&(Metrics, Vec<u8>)> {
-        let font = self.font.as_ref()?;
-        if self.cache.len() > 4000 {
-            self.cache.clear();
-        }
-        let key = (ch, (px * 2.0).round() as u32);
-        let q = (key.1 as f32 / 2.0).max(4.0);
-        Some(
-            self.cache
-                .entry(key)
-                .or_insert_with(|| font.rasterize(ch, q)),
-        )
+    fn glyph(&mut self, role: u8, ch: char, px: f32) -> Option<&(Metrics, Vec<u8>)> {
+        let font = match role {
+            1 => self.font_heading.as_ref().or(self.font.as_ref())?,
+            2 => self.font_mono.as_ref().or(self.font.as_ref())?,
+            _ => self.font.as_ref()?,
+        };
+        let key = (role, ch, (px * 2.0).round() as u32);
+        let q = (key.2 as f32 / 2.0).max(4.0);
+        let fallback = self.font_fallback.as_ref();
+        Some(self.cache.entry(key).or_insert_with(|| {
+            if font.lookup_glyph_index(ch) != 0 || ch.is_whitespace() {
+                font.rasterize(ch, q)
+            } else if let Some(fb) = fallback {
+                fb.rasterize(ch, q)
+            } else {
+                font.rasterize(ch, q)
+            }
+        }))
     }
 
     pub fn width(&mut self, text: &str, px: f32) -> f32 {
+        self.width_role(0, text, px)
+    }
+
+    pub fn width_role(&mut self, role: u8, text: &str, px: f32) -> f32 {
         let mut w = 0.0;
         for ch in text.chars() {
-            if let Some((m, _)) = self.glyph(ch, px) {
+            if let Some((m, _)) = self.glyph(role, ch, px) {
                 w += m.advance_width;
             }
         }
@@ -98,7 +208,7 @@ impl TextEngine {
         rgb: [u8; 3],
         alpha: f32,
     ) {
-        self.draw_internal(pm, text, cx, cy, px, maxw, rgb, alpha, true, false);
+        self.draw_internal(0, pm, text, cx, cy, px, maxw, rgb, alpha, true, false);
     }
 
     /// Draw left-aligned text starting at `x`, vertically centered on `cy`.
@@ -113,11 +223,210 @@ impl TextEngine {
         rgb: [u8; 3],
         alpha: f32,
     ) {
-        self.draw_internal(pm, text, x, cy, px, maxw, rgb, alpha, false, false);
+        self.draw_internal(0, pm, text, x, cy, px, maxw, rgb, alpha, false, false);
+    }
+
+    /// Draw centered heading text with semibold/bold display weight.
+    #[allow(dead_code)]
+    pub fn draw_heading(
+        &mut self,
+        pm: &mut Pixmap,
+        text: &str,
+        cx: f32,
+        cy: f32,
+        px: f32,
+        maxw: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        self.draw_internal(1, pm, text, cx, cy, px, maxw, rgb, alpha, true, false);
+    }
+
+    /// Draw left-aligned heading text with semibold/bold display weight.
+    #[allow(dead_code)]
+    pub fn draw_heading_left(
+        &mut self,
+        pm: &mut Pixmap,
+        text: &str,
+        x: f32,
+        cy: f32,
+        px: f32,
+        maxw: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        self.draw_internal(1, pm, text, x, cy, px, maxw, rgb, alpha, false, false);
+    }
+
+    /// Draw centered monospace technical readout / keycap text.
+    #[allow(dead_code)]
+    pub fn draw_mono(
+        &mut self,
+        pm: &mut Pixmap,
+        text: &str,
+        cx: f32,
+        cy: f32,
+        px: f32,
+        maxw: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        self.draw_internal(2, pm, text, cx, cy, px, maxw, rgb, alpha, true, false);
+    }
+
+    /// Draw left-aligned monospace technical readout text.
+    #[allow(dead_code)]
+    pub fn draw_mono_left(
+        &mut self,
+        pm: &mut Pixmap,
+        text: &str,
+        x: f32,
+        cy: f32,
+        px: f32,
+        maxw: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        self.draw_internal(2, pm, text, x, cy, px, maxw, rgb, alpha, false, false);
+    }
+
+    /// Word-wrap text into lines that fit within `maxw` at fixed `px` size (never shrinks font).
+    /// Also breaks long uninterrupted tokens such as Windows paths at `\` `/` `-` `_` boundaries
+    /// or character boundaries as a last resort so text never overflows horizontally.
+    pub fn wrap_lines(&mut self, role: u8, text: &str, px: f32, maxw: f32) -> Vec<String> {
+        let max_w = maxw.max(24.0);
+        let mut lines = Vec::new();
+        for raw_para in text.split('\n') {
+            let para = raw_para.trim_end_matches('\r');
+            if para.trim().is_empty() {
+                if !lines.is_empty() {
+                    lines.push(String::new());
+                }
+                continue;
+            }
+            let mut cur = String::new();
+            for word in para.split_whitespace() {
+                let candidate = if cur.is_empty() {
+                    word.to_string()
+                } else {
+                    format!("{cur} {word}")
+                };
+                if self.width_role(role, &candidate, px) <= max_w {
+                    cur = candidate;
+                    continue;
+                }
+                if !cur.is_empty() {
+                    lines.push(std::mem::take(&mut cur));
+                }
+                if self.width_role(role, word, px) <= max_w {
+                    cur = word.to_string();
+                } else {
+                    // Break oversized path/token cleanly on separators or char bounds
+                    let mut chunk = String::new();
+                    for ch in word.chars() {
+                        let mut next = chunk.clone();
+                        next.push(ch);
+                        if self.width_role(role, &next, px) > max_w && !chunk.is_empty() {
+                            if let Some(pos) = chunk.rfind(|c| matches!(c, '\\' | '/' | '-' | '_' | '.')) {
+                                if pos > 0 && pos + 1 < chunk.len() {
+                                    let (head, tail) = chunk.split_at(pos + 1);
+                                    lines.push(head.to_string());
+                                    chunk = format!("{tail}{ch}");
+                                    continue;
+                                }
+                            }
+                            lines.push(std::mem::take(&mut chunk));
+                        }
+                        chunk.push(ch);
+                    }
+                    cur = chunk;
+                }
+            }
+            if !cur.is_empty() {
+                lines.push(cur);
+            }
+        }
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines
+    }
+
+    /// Draw wrapped left-aligned text at a constant readable font size without shrinking.
+    /// Returns the bottom Y coordinate after the last rendered line.
+    pub fn draw_wrapped_left(
+        &mut self,
+        pm: &mut Pixmap,
+        role: u8,
+        text: &str,
+        x: f32,
+        top_y: f32,
+        px: f32,
+        line_h: f32,
+        maxw: f32,
+        max_lines: Option<usize>,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) -> f32 {
+        let mut lines = self.wrap_lines(role, text, px, maxw);
+        if let Some(cap) = max_lines {
+            if lines.len() > cap && cap > 0 {
+                lines.truncate(cap);
+                if let Some(last) = lines.last_mut() {
+                    while !last.is_empty()
+                        && self.width_role(role, &format!("{last}…"), px) > maxw.max(24.0)
+                    {
+                        last.pop();
+                    }
+                    last.push('…');
+                }
+            }
+        }
+        let mut y = top_y;
+        for line in &lines {
+            if !line.is_empty() {
+                self.draw_internal(role, pm, line, x, y + line_h * 0.5, px, maxw * 1.05, rgb, alpha, false, false);
+            }
+            y += line_h;
+        }
+        y
+    }
+
+    /// Draw single-line left-aligned text truncated with an ellipsis if it exceeds `maxw`.
+    /// Never shrinks the font size below `px`.
+    #[allow(dead_code)]
+    pub fn draw_ellipsis_left(
+        &mut self,
+        pm: &mut Pixmap,
+        role: u8,
+        text: &str,
+        x: f32,
+        cy: f32,
+        px: f32,
+        maxw: f32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        if self.width_role(role, text, px) <= maxw {
+            self.draw_internal(role, pm, text, x, cy, px, maxw, rgb, alpha, false, false);
+            return;
+        }
+        let mut s = String::new();
+        for ch in text.chars() {
+            let mut next = s.clone();
+            next.push(ch);
+            if self.width_role(role, &format!("{next}…"), px) > maxw {
+                break;
+            }
+            s.push(ch);
+        }
+        s.push('…');
+        self.draw_internal(role, pm, &s, x, cy, px, maxw, rgb, alpha, false, false);
     }
 
     fn draw_internal(
         &mut self,
+        role: u8,
         pm: &mut Pixmap,
         text: &str,
         anchor_x: f32,
@@ -133,28 +442,39 @@ impl TextEngine {
             return;
         }
         let mut size = px;
-        let w = self.width(text, size);
+        let w = self.width_role(role, text, size);
         if w > maxw && w > 0.0 {
-            size = (size * maxw / w).max(px * 0.65);
+            size = (size * maxw / w).max(px * 0.68);
         }
-        let w = self.width(text, size);
-        let baseline = cy + size * 0.34;
+        let w = self.width_role(role, text, size);
+        // Use Medium weight for small body labels (<13.5px) so General Sans remains crisp and legible.
+        let effective_role = if role == 0 && size < 13.5 { 2 } else { role };
+        // Snap baseline to pixel grid for crisp, consistent horizontal strokes across DPI scales.
+        let baseline = (cy + size * 0.34).round();
         let mut pen = if centered {
-            anchor_x - w / 2.0
+            (anchor_x - w / 2.0).round()
         } else {
-            anchor_x
+            anchor_x.round()
         };
+        if self.cache.len() > 6000 {
+            self.cache.clear();
+        }
+        // Pre-populate glyph cache for this string, then borrow directly without cloning bitmaps.
         for ch in text.chars() {
-            let (m, bm) = match self.glyph(ch, size) {
-                Some((m, b)) => (*m, b.clone()),
-                None => continue,
+            let _ = self.glyph(effective_role, ch, size);
+        }
+        let q = (size * 2.0).round() as u32;
+        for ch in text.chars() {
+            let key = (effective_role, ch, q);
+            let Some((m, bm)) = self.cache.get(&key) else {
+                continue;
             };
             let x0 = (pen + m.xmin as f32).round() as i32;
             let y0 = (baseline - m.height as f32 - m.ymin as f32).round() as i32;
             if shadow {
                 blit(
                     pm,
-                    &bm,
+                    bm,
                     m.width,
                     m.height,
                     x0,
@@ -163,7 +483,7 @@ impl TextEngine {
                     alpha * 0.25,
                 );
             }
-            blit(pm, &bm, m.width, m.height, x0, y0, rgb, alpha);
+            blit(pm, bm, m.width, m.height, x0, y0, rgb, alpha);
             pen += m.advance_width;
         }
     }
@@ -196,7 +516,10 @@ fn blit(
             if cov == 0 {
                 continue;
             }
-            let a = cov as f32 / 255.0 * alpha;
+            // Gentle gamma curve softens harsh jagged edges on fontdue grayscale glyphs.
+            let c_norm = cov as f32 / 255.0;
+            let smooth = c_norm.powf(0.88);
+            let a = smooth * alpha;
             let i = ((py * w + px) * 4) as usize;
             for c in 0..3 {
                 let src = rgb[c] as f32 * a;
@@ -308,12 +631,12 @@ pub fn readable_foreground(bg: [u8; 3]) -> [u8; 3] {
 
 fn theme_surface_rgb(theme: &str) -> [u8; 3] {
     match theme.to_ascii_lowercase().as_str() {
-        "light" => [248, 250, 254],
+        "light" => [255, 255, 255],
         "midnight" => [14, 19, 38],
         "crimson" => [30, 14, 21],
         "emerald" => [12, 26, 21],
         "amber" => [28, 22, 14],
-        _ => [16, 18, 24],
+        _ => [23, 28, 38],
     }
 }
 
@@ -328,6 +651,85 @@ pub struct WheelTile<'a> {
     pub hover: f32,
 }
 
+use crate::config::WheelAnimStyle;
+
+#[inline]
+fn ease_out_cubic_local(t: f32) -> f32 {
+    let inv = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - inv * inv * inv
+}
+
+#[inline]
+fn ease_out_back_local(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let c1 = 1.70158_f32;
+    let c3 = c1 + 1.0;
+    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+}
+
+/// Returns `(radius_mult, angle_offset_rad, tile_scale, tile_alpha, flash_accent)` for tile `i` of `n`.
+pub fn tile_anim_transform(
+    style: WheelAnimStyle,
+    progress: f32,
+    i: usize,
+    n: usize,
+) -> (f32, f32, f32, f32, f32) {
+    let p = progress.clamp(0.0, 1.0);
+    if style == WheelAnimStyle::None || p >= 0.999 {
+        return (1.0, 0.0, 1.0, 1.0, 0.0);
+    }
+    let nf = n.max(1) as f32;
+    let frac_idx = i as f32 / nf;
+    match style {
+        WheelAnimStyle::None => (1.0, 0.0, 1.0, 1.0, 0.0),
+        WheelAnimStyle::Bloom => {
+            let e = ease_out_cubic_local(p);
+            let a = (p * 1.8).min(1.0);
+            let alpha = a * a * (3.0 - 2.0 * a);
+            (0.15 + 0.85 * e, 0.0, 0.35 + 0.65 * e, alpha, 0.0)
+        }
+        WheelAnimStyle::Sweep => {
+            let delay = frac_idx * 0.28;
+            let tp = ((p - delay) / (1.0 - delay).max(0.25)).clamp(0.0, 1.0);
+            let e = ease_out_cubic_local(tp);
+            let a = (tp * 2.0).min(1.0);
+            let angle_off = -1.10 * (1.0 - e);
+            (0.38 + 0.62 * e, angle_off, 0.45 + 0.55 * e, a, 0.0)
+        }
+        WheelAnimStyle::Cascade => {
+            // Smooth clockwise sequential wave with controlled stagger and zero harsh flash
+            let delay = frac_idx * 0.48;
+            let tp = ((p - delay) / (1.0 - delay).max(0.28)).clamp(0.0, 1.0);
+            let e = ease_out_cubic_local(tp);
+            let alpha = e * e * (3.0 - 2.0 * e);
+            (0.82 + 0.18 * e, -0.06 * (1.0 - e), 0.72 + 0.28 * e, alpha, 0.0)
+        }
+        WheelAnimStyle::Pop => {
+            // Restrained scale-and-opacity reveal at final positions (gentle settle, no overshoot flicker)
+            let delay = frac_idx * 0.10;
+            let tp = ((p - delay) / (1.0 - delay).max(0.42)).clamp(0.0, 1.0);
+            let e = ease_out_back_local(tp);
+            let a = (tp * 2.1).min(1.0);
+            let alpha = a * a * (3.0 - 2.0 * a);
+            let scale = (0.76 + 0.24 * e).clamp(0.0, 1.03);
+            (1.0, 0.0, scale, alpha, 0.0)
+        }
+        WheelAnimStyle::Orbit => {
+            // Tiles glide smoothly along the circular ring into their final positions
+            let e = ease_out_cubic_local(p);
+            let a = (p * 1.9).min(1.0);
+            let alpha = a * a * (3.0 - 2.0 * a);
+            let angle_off = -0.85 * (1.0 - e);
+            (0.92 + 0.08 * e, angle_off, 0.86 + 0.14 * e, alpha, 0.0)
+        }
+        WheelAnimStyle::Fade => {
+            // Minimal, clean opacity reveal with zero spatial travel
+            let a = p * p * (3.0 - 2.0 * p);
+            (1.0, 0.0, 0.96 + 0.04 * a, a, 0.0)
+        }
+    }
+}
+
 pub struct Scene<'a> {
     pub tiles: &'a [WheelTile<'a>],
     pub theme: &'a str,
@@ -338,6 +740,10 @@ pub struct Scene<'a> {
     pub font_size: f32,
     /// animation bloom progress / scale (0..=1+)
     pub anim: f32,
+    /// active entrance animation style
+    pub anim_style: WheelAnimStyle,
+    /// normalized entrance animation progress (0..=1, 1.0 at rest)
+    pub anim_progress: f32,
     /// display scale (dpi / 96)
     pub k: f32,
     pub layout: RadialLayout,
@@ -426,6 +832,163 @@ pub fn draw(pm: &mut Pixmap, backdrop: Option<&Pixmap>, sc: &Scene, text: &mut T
         (0.88 + sc.opacity.clamp(0.10, 0.90) * 0.10).clamp(0.86, 0.98)
     };
 
+    // 1b. Ambient spatial illumination, precision orbital rings & active aim ray
+    if n > 0 {
+        let orbit_r = sc.layout.menu_radius * k * s;
+        // Soft ambient accent aura behind the wheel (live overlay & dark studio only; omit muddy tint in light studio)
+        if sc.draw_scrim || sc.dark {
+            let aura_r = (orbit_r + sc.layout.tile_size * k * 0.95).max(40.0);
+            let peak_a = if sc.draw_scrim {
+                if sc.dark { 26.0 } else { 14.0 }
+            } else {
+                18.0
+            };
+            if let (Some(sh), Some(ap)) = (
+                RadialGradient::new(
+                    Point::from_xy(cx, cy),
+                    Point::from_xy(cx, cy),
+                    aura_r,
+                    vec![
+                        GradientStop::new(
+                            0.0,
+                            Color::from_rgba8(
+                                sc.accent[0],
+                                sc.accent[1],
+                                sc.accent[2],
+                                (peak_a * s.min(1.0)) as u8,
+                            ),
+                        ),
+                        GradientStop::new(
+                            0.55,
+                            Color::from_rgba8(
+                                sc.accent[0],
+                                sc.accent[1],
+                                sc.accent[2],
+                                ((peak_a * 0.35) * s.min(1.0)) as u8,
+                            ),
+                        ),
+                        GradientStop::new(1.0, Color::TRANSPARENT),
+                    ],
+                    SpreadMode::Pad,
+                    Transform::identity(),
+                ),
+                PathBuilder::from_circle(cx, cy, aura_r),
+            ) {
+                let mut gp = Paint::default();
+                gp.shader = sh;
+                gp.anti_alias = true;
+                pm.fill_path(&ap, &gp, FillRule::Winding, Transform::identity(), None);
+            }
+        }
+
+        if orbit_r > 12.0 {
+            let ring_rgb = if sc.dark {
+                [255, 255, 255]
+            } else {
+                [15, 23, 42]
+            };
+            // Primary orbital ring (restrained precision guide)
+            if let Some(op) = PathBuilder::from_circle(cx, cy, orbit_r) {
+                let ring_a = (if sc.dark { 0.068 } else { 0.060 }) * s.min(1.0);
+                pm.stroke_path(
+                    &op,
+                    &solid(ring_rgb, ring_a),
+                    &Stroke {
+                        width: 1.0 * k,
+                        ..Stroke::default()
+                    },
+                    Transform::identity(),
+                    None,
+                );
+            }
+            // Subtle inner precision ring around the center hub
+            let inner_r = (sc.layout.hub_radius * k + 11.0 * k) * s.min(1.0);
+            if inner_r > 10.0 && inner_r < orbit_r - 12.0 * k {
+                if let Some(ip) = PathBuilder::from_circle(cx, cy, inner_r) {
+                    let ring_a = (if sc.dark { 0.07 } else { 0.055 }) * s.min(1.0);
+                    pm.stroke_path(
+                        &ip,
+                        &solid(ring_rgb, ring_a),
+                        &Stroke {
+                            width: 1.0 * k,
+                            ..Stroke::default()
+                        },
+                        Transform::identity(),
+                        None,
+                    );
+                }
+            }
+        }
+        let step_a = std::f32::consts::TAU / n as f32;
+        let hub_edge = (sc.layout.hub_radius * k * (0.85 + 0.15 * s.min(1.05))) + 6.0 * k;
+        for (i, tile) in sc.tiles.iter().enumerate() {
+            let angle = i as f32 * step_a;
+            let hv = tile.hover.clamp(0.0, 1.0);
+            let tile_r = sc.layout.tile_size * k * 0.56;
+            let end_r = (orbit_r - tile_r).max(hub_edge + 2.0);
+            if end_r > hub_edge + 6.0 * k {
+                // Subtle resting radial guide tick
+                let tick_len = 6.0 * k;
+                let (tx0, ty0) = pt(cx, cy, hub_edge, angle);
+                let (tx1, ty1) = pt(cx, cy, (hub_edge + tick_len).min(end_r), angle);
+                let mut tpb = PathBuilder::new();
+                tpb.move_to(tx0, ty0);
+                tpb.line_to(tx1, ty1);
+                if let Some(tp) = tpb.finish() {
+                    let tick_rgb = if sc.dark {
+                        [255, 255, 255]
+                    } else {
+                        [15, 23, 42]
+                    };
+                    pm.stroke_path(
+                        &tp,
+                        &solid(tick_rgb, (if sc.dark { 0.12 } else { 0.10 }) * s.min(1.0)),
+                        &Stroke {
+                            width: 1.0 * k,
+                            line_cap: LineCap::Round,
+                            ..Stroke::default()
+                        },
+                        Transform::identity(),
+                        None,
+                    );
+                }
+            }
+            if hv > 0.05 {
+                let (x0, y0) = pt(cx, cy, hub_edge, angle);
+                let (x1, y1) = pt(cx, cy, end_r, angle);
+                let mut pb = PathBuilder::new();
+                pb.move_to(x0, y0);
+                pb.line_to(x1, y1);
+                if let Some(lp) = pb.finish() {
+                    // Soft glow beam
+                    pm.stroke_path(
+                        &lp,
+                        &solid(sc.accent, 0.20 * hv * s.min(1.0)),
+                        &Stroke {
+                            width: 6.0 * k,
+                            line_cap: LineCap::Round,
+                            ..Stroke::default()
+                        },
+                        Transform::identity(),
+                        None,
+                    );
+                    // Crisp core directional ray
+                    pm.stroke_path(
+                        &lp,
+                        &solid(sc.accent, 0.72 * hv * s.min(1.0)),
+                        &Stroke {
+                            width: 2.0 * k,
+                            line_cap: LineCap::Round,
+                            ..Stroke::default()
+                        },
+                        Transform::identity(),
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
     // 2. Center Hub
     {
         let hr = (sc.layout.hub_radius
@@ -433,25 +996,29 @@ pub fn draw(pm: &mut Pixmap, backdrop: Option<&Pixmap>, sc: &Scene, text: &mut T
             * (0.85 + 0.15 * s.min(1.05))
             * (1.0 + 0.06 * sc.center_hover))
             .round();
-        // Soft drop shadow
-        for i in (1..=6).rev() {
-            let sp = i as f32 * 1.8 * k;
-            if let Some(p) = PathBuilder::from_circle(cx, cy + 3.0 * k, hr + sp) {
-                pm.fill_path(
-                    &p,
-                    &solid([0, 0, 0], 0.045),
-                    FillRule::Winding,
-                    Transform::identity(),
-                    None,
-                );
+        // Drop shadow only on the live floating overlay
+        if sc.draw_scrim {
+            let passes = if sc.dark { 5 } else { 2 };
+            let alpha = if sc.dark { 0.045 } else { 0.03 };
+            for i in (1..=passes).rev() {
+                let sp = i as f32 * 1.6 * k;
+                if let Some(p) = PathBuilder::from_circle(cx, cy + 2.5 * k, hr + sp) {
+                    pm.fill_path(
+                        &p,
+                        &solid([0, 0, 0], alpha),
+                        FillRule::Winding,
+                        Transform::identity(),
+                        None,
+                    );
+                }
             }
         }
-        // Active glow ring
-        if sc.center_hover > 0.02 {
-            if let Some(p) = PathBuilder::from_circle(cx, cy, hr + 5.0 * k) {
+        // Subtle active ring
+        if sc.center_hover > 0.02 && (sc.draw_scrim || sc.dark) {
+            if let Some(p) = PathBuilder::from_circle(cx, cy, hr + 4.0 * k) {
                 pm.fill_path(
                     &p,
-                    &solid(sc.accent, 0.22 * sc.center_hover),
+                    &solid(sc.accent, 0.18 * sc.center_hover),
                     FillRule::Winding,
                     Transform::identity(),
                     None,
@@ -465,49 +1032,35 @@ pub fn draw(pm: &mut Pixmap, backdrop: Option<&Pixmap>, sc: &Scene, text: &mut T
             }
             pm.fill_path(
                 &p,
-                &solid(hub_bg, tile_alpha),
+                &solid(hub_bg, if sc.draw_scrim { tile_alpha } else { 1.0 }),
                 FillRule::Winding,
                 Transform::identity(),
                 None,
             );
-            // Outer dark ring + crisp inner border
-            let outer_stroke = Stroke {
-                width: 1.2 * k,
-                ..Stroke::default()
+            let border_rgb = if sc.center_hover > 0.3 {
+                sc.accent
+            } else if sc.dark {
+                [54, 65, 84]
+            } else {
+                [203, 213, 225]
+            };
+            let border_a = if sc.center_hover > 0.3 {
+                0.92
+            } else if sc.dark {
+                0.85
+            } else {
+                0.95
             };
             pm.stroke_path(
                 &p,
-                &solid([0, 0, 0], if sc.dark { 0.45 } else { 0.16 }),
-                &outer_stroke,
+                &solid(border_rgb, border_a),
+                &Stroke {
+                    width: 1.0 * k,
+                    ..Stroke::default()
+                },
                 Transform::identity(),
                 None,
             );
-            if let Some(inner) = PathBuilder::from_circle(cx, cy, (hr - 1.0 * k).max(2.0)) {
-                let border_rgb = if sc.center_hover > 0.3 {
-                    sc.accent
-                } else if sc.dark {
-                    [255, 255, 255]
-                } else {
-                    [15, 23, 42]
-                };
-                let border_a = if sc.center_hover > 0.3 {
-                    0.85
-                } else if sc.dark {
-                    0.22
-                } else {
-                    0.14
-                };
-                pm.stroke_path(
-                    &inner,
-                    &solid(border_rgb, border_a),
-                    &Stroke {
-                        width: 1.0 * k,
-                        ..Stroke::default()
-                    },
-                    Transform::identity(),
-                    None,
-                );
-            }
         }
         let fg = if sc.center_hover > 0.35 {
             readable_foreground(hub_bg)
@@ -534,41 +1087,59 @@ pub fn draw(pm: &mut Pixmap, backdrop: Option<&Pixmap>, sc: &Scene, text: &mut T
 
     for (i, tile) in sc.tiles.iter().enumerate() {
         let h_val = tile.hover.clamp(0.0, 1.0);
-        let angle = i as f32 * step;
-        let radius = sc.layout.menu_radius * k * s;
+        let (r_mult, a_off, t_scale, t_alpha, t_flash) =
+            tile_anim_transform(sc.anim_style, sc.anim_progress, i, n);
+        if t_alpha <= 0.01 && sc.anim_style != WheelAnimStyle::None {
+            tile_centers.push((cx, cy, 0.0, i as f32 * step));
+            continue;
+        }
+        let angle = i as f32 * step + a_off;
+        let radius = if sc.anim_style == WheelAnimStyle::None {
+            sc.layout.menu_radius * k * s
+        } else {
+            sc.layout.menu_radius * k * r_mult
+        };
         let (raw_x, raw_y) = pt(cx, cy, radius, angle);
         let tx = raw_x.round();
         let ty = raw_y.round();
-        let tile_px =
-            (sc.layout.tile_size * k * (0.65 + 0.35 * s.min(1.0)) * (1.0 + 0.08 * h_val)).round();
+        let scale_factor = if sc.anim_style == WheelAnimStyle::None {
+            (0.65 + 0.35 * s.min(1.0)) * (1.0 + 0.08 * h_val)
+        } else {
+            t_scale.max(0.05) * (1.0 + 0.08 * h_val)
+        };
+        let tile_px = (sc.layout.tile_size * k * scale_factor).round().max(4.0);
         let corner = (tile_px * 0.28).max(8.0 * k);
         let x0 = (tx - tile_px / 2.0).round();
         let y0 = (ty - tile_px / 2.0).round();
         tile_centers.push((tx, ty, tile_px, angle));
 
-        // Drop shadow
-        for si in (1..=6).rev() {
-            let sp = si as f32 * 1.6 * k;
-            if let Some(p) = round_rect_path(
-                x0 - sp,
-                y0 - sp + 4.0 * k,
-                tile_px + sp * 2.0,
-                tile_px + sp * 2.0,
-                corner + sp * 0.5,
-            ) {
-                pm.fill_path(
-                    &p,
-                    &solid([0, 0, 0], 0.042),
-                    FillRule::Winding,
-                    Transform::identity(),
-                    None,
-                );
+        // Drop shadow strictly on live floating overlay (never on studio preview tiles)
+        if sc.draw_scrim {
+            let passes = if sc.dark { 5 } else { 2 };
+            let alpha = (if sc.dark { 0.042 } else { 0.03 }) * t_alpha;
+            for si in (1..=passes).rev() {
+                let sp = si as f32 * 1.4 * k;
+                if let Some(p) = round_rect_path(
+                    x0 - sp,
+                    y0 - sp + 3.0 * k,
+                    tile_px + sp * 2.0,
+                    tile_px + sp * 2.0,
+                    corner + sp * 0.5,
+                ) {
+                    pm.fill_path(
+                        &p,
+                        &solid([0, 0, 0], alpha),
+                        FillRule::Winding,
+                        Transform::identity(),
+                        None,
+                    );
+                }
             }
         }
 
-        // Hover halo
-        if h_val > 0.03 {
-            let pad = 4.5 * k;
+        // Subtle hover halo in dark mode or live overlay (restrained)
+        if h_val > 0.03 && (sc.dark || sc.draw_scrim) {
+            let pad = 3.0 * k;
             if let Some(p) = round_rect_path(
                 x0 - pad,
                 y0 - pad,
@@ -578,7 +1149,7 @@ pub fn draw(pm: &mut Pixmap, backdrop: Option<&Pixmap>, sc: &Scene, text: &mut T
             ) {
                 pm.fill_path(
                     &p,
-                    &solid(sc.accent, 0.22 * h_val),
+                    &solid(sc.accent, 0.095 * h_val * t_alpha),
                     FillRule::Winding,
                     Transform::identity(),
                     None,
@@ -586,58 +1157,58 @@ pub fn draw(pm: &mut Pixmap, backdrop: Option<&Pixmap>, sc: &Scene, text: &mut T
             }
         }
 
-        // Tile body
-        let bg_rgb = lerp_rgb(surface_base, sc.accent, h_val);
+        // Tile body (calibrated Fluent surface with subtle top-edge highlight)
+        let accent_mix = h_val.max(t_flash);
+        let bg_rgb = lerp_rgb(surface_base, sc.accent, accent_mix);
+        let fill_a = (if sc.draw_scrim { tile_alpha } else { 1.0 }) * t_alpha;
         if let Some(p) = round_rect_path(x0, y0, tile_px, tile_px, corner) {
             if let Some(bp) = &backdrop_paint {
                 pm.fill_path(&p, bp, FillRule::Winding, Transform::identity(), None);
             }
             pm.fill_path(
                 &p,
-                &solid(bg_rgb, tile_alpha),
+                &solid(bg_rgb, fill_a),
                 FillRule::Winding,
                 Transform::identity(),
                 None,
             );
-            // Outer dark contour for separation on bright wallpapers
-            pm.stroke_path(
-                &p,
-                &solid([0, 0, 0], if sc.dark { 0.50 } else { 0.16 }),
-                &Stroke {
-                    width: 1.1 * k,
-                    ..Stroke::default()
-                },
-                Transform::identity(),
-                None,
-            );
-        }
-        // Inner top-lit border
-        if let Some(inner) = round_rect_path(
-            x0 + 1.0 * k,
-            y0 + 1.0 * k,
-            (tile_px - 2.0 * k).max(2.0),
-            (tile_px - 2.0 * k).max(2.0),
-            (corner - 1.0 * k).max(2.0),
-        ) {
-            let rim_rgb = if h_val > 0.35 {
+            // Delicate 1px top-edge specular highlight for tactile depth
+            let mut hl = PathBuilder::new();
+            hl.move_to(x0 + corner * 0.65, y0 + 1.0 * k);
+            hl.line_to(x0 + tile_px - corner * 0.65, y0 + 1.0 * k);
+            if let Some(hp) = hl.finish() {
+                pm.stroke_path(
+                    &hp,
+                    &solid([255, 255, 255], (if sc.dark { 0.09 } else { 0.80 }) * t_alpha),
+                    &Stroke {
+                        width: 1.0 * k,
+                        line_cap: LineCap::Round,
+                        ..Stroke::default()
+                    },
+                    Transform::identity(),
+                    None,
+                );
+            }
+            // Crisp 1px Fluent border
+            let border_rgb = if accent_mix > 0.35 {
                 sc.accent
             } else if sc.dark {
-                [255, 255, 255]
+                [51, 61, 80]
             } else {
-                [15, 23, 42]
+                [198, 208, 222]
             };
-            let rim_alpha = if h_val > 0.35 {
+            let border_a = (if accent_mix > 0.35 {
                 0.88
             } else if sc.dark {
-                0.24
+                0.86
             } else {
-                0.13
-            };
+                0.88
+            }) * t_alpha;
             pm.stroke_path(
-                &inner,
-                &solid(rim_rgb, rim_alpha),
+                &p,
+                &solid(border_rgb, border_a),
                 &Stroke {
-                    width: 1.0 * k,
+                    width: (if accent_mix > 0.35 { 1.2 } else { 1.0 }) * k,
                     ..Stroke::default()
                 },
                 Transform::identity(),
@@ -648,11 +1219,11 @@ pub fn draw(pm: &mut Pixmap, backdrop: Option<&Pixmap>, sc: &Scene, text: &mut T
         // Tile icon
         match tile.icon {
             SliceIcon::Raster(img) => {
-                img.draw_into(pm, tx, ty, tile_px * 0.64, 0.98);
+                img.draw_into(pm, tx, ty, tile_px * 0.64, 0.98 * t_alpha);
             }
             SliceIcon::Vector(id) => {
                 let fg = readable_foreground(bg_rgb);
-                vector_icons::draw_vector_icon(pm, id, tx, ty, tile_px * 0.50, fg, 0.96);
+                vector_icons::draw_vector_icon(pm, id, tx, ty, tile_px * 0.50, fg, 0.96 * t_alpha);
             }
         }
 
@@ -784,19 +1355,21 @@ pub fn draw(pm: &mut Pixmap, backdrop: Option<&Pixmap>, sc: &Scene, text: &mut T
                 [15, 23, 42]
             };
 
-            if let Some(sh) = round_rect_path(px, py + 2.0 * k, pill_w, pill_h, pill_h / 2.0) {
-                pm.fill_path(
-                    &sh,
-                    &solid([0, 0, 0], 0.30 * pill_alpha),
-                    FillRule::Winding,
-                    Transform::identity(),
-                    None,
-                );
+            if sc.draw_scrim {
+                if let Some(sh) = round_rect_path(px, py + 2.0 * k, pill_w, pill_h, pill_h / 2.0) {
+                    pm.fill_path(
+                        &sh,
+                        &solid([0, 0, 0], 0.18 * pill_alpha),
+                        FillRule::Winding,
+                        Transform::identity(),
+                        None,
+                    );
+                }
             }
             if let Some(pp) = round_rect_path(px, py, pill_w, pill_h, pill_h / 2.0) {
                 pm.fill_path(
                     &pp,
-                    &solid(pill_bg, 0.96 * pill_alpha),
+                    &solid(pill_bg, if sc.draw_scrim { 0.96 * pill_alpha } else { pill_alpha }),
                     FillRule::Winding,
                     Transform::identity(),
                     None,
@@ -804,13 +1377,13 @@ pub fn draw(pm: &mut Pixmap, backdrop: Option<&Pixmap>, sc: &Scene, text: &mut T
                 let border = if active {
                     sc.accent
                 } else if sc.dark {
-                    [255, 255, 255]
+                    [45, 54, 72]
                 } else {
-                    [15, 23, 42]
+                    [203, 213, 225]
                 };
                 pm.stroke_path(
                     &pp,
-                    &solid(border, if active { 0.90 } else { 0.18 } * pill_alpha),
+                    &solid(border, if active { 0.90 } else { 0.92 } * pill_alpha),
                     &Stroke {
                         width: 1.0 * k,
                         ..Stroke::default()
@@ -1014,6 +1587,8 @@ mod tests {
             blur_radius: 0.0,
             font_size: 13.0,
             anim: 1.0,
+            anim_style: WheelAnimStyle::Bloom,
+            anim_progress: 1.0,
             k: 1.0,
             layout,
             center_hover: 0.0,
@@ -1026,5 +1601,28 @@ mod tests {
         };
         draw(&mut pm, None, &scene, &mut text);
         assert!(pm.data().chunks_exact(4).any(|px| px[3] > 200));
+    }
+
+    #[test]
+    fn all_entrance_animation_styles_produce_distinct_midframes_and_rest_cleanly() {
+        let bloom = tile_anim_transform(WheelAnimStyle::Bloom, 0.35, 3, 8);
+        let sweep = tile_anim_transform(WheelAnimStyle::Sweep, 0.35, 3, 8);
+        let cascade = tile_anim_transform(WheelAnimStyle::Cascade, 0.35, 3, 8);
+        let pop = tile_anim_transform(WheelAnimStyle::Pop, 0.65, 0, 8);
+        let none = tile_anim_transform(WheelAnimStyle::None, 0.35, 3, 8);
+
+        assert!(bloom.0 < 1.0 && bloom.1 == 0.0, "bloom expands radially without rotation");
+        assert!(sweep.1 < -0.1, "sweep rotates tiles into place");
+        assert!(cascade.4 >= 0.0, "cascade supports accent landing flash");
+        assert!(pop.0 == 1.0 && pop.2 > 0.0, "pop scales at final orbit radius");
+        assert_eq!(none, (1.0, 0.0, 1.0, 1.0, 0.0));
+
+        // Every style settles identically at rest (progress = 1.0)
+        for style in WheelAnimStyle::ALL {
+            assert_eq!(
+                tile_anim_transform(*style, 1.0, 2, 8),
+                (1.0, 0.0, 1.0, 1.0, 0.0)
+            );
+        }
     }
 }

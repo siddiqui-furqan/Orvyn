@@ -1,18 +1,44 @@
 # Cargo build artifacts
 target/
 
-# Generated binaries & debug symbols
+# Generated binaries, installers, archives & debug symbols
 *.exe
 *.dll
 *.pdb
 *.lib
 *.exp
+*.zip
+*.7z
+dist/
+Releases/
 
-# Temporary, backup, and OS/editor files
+# Local application data, configuration & logs
+data/
+portable.flag
+*.log
+execution.log
+queue.toml
+history.jsonl
+engines_config.toml
+watch_folders.toml
+
+# Temporary, scratch, backup & QA captures
+scratch/
+qa_shots/
 *.tmp
 *.bak
 *.swp
 *.swo
 *~
+
+# Internal agent notes & private research
+.agents/
+
+# OS & IDE / machine-specific files
 .DS_Store
 Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.user
+*.suo

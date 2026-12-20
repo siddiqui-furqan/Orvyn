@@ -10,10 +10,13 @@ use std::sync::atomic::{
 };
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_CONTROL, VK_LBUTTON, VK_MENU, VK_SHIFT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, LLMHF_INJECTED,
     MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_APP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
-    WM_XBUTTONDOWN, WM_XBUTTONUP,
+    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 
 pub const WM_HOOK_DOWN: u32 = WM_APP + 10;
@@ -26,6 +29,7 @@ pub enum HookButton {
     XButton1 = 1,
     XButton2 = 2,
     Middle = 3,
+    ShiftRight = 4,
 }
 impl From<TriggerButton> for HookButton {
     fn from(value: TriggerButton) -> Self {
@@ -33,6 +37,7 @@ impl From<TriggerButton> for HookButton {
             TriggerButton::XButton1 => Self::XButton1,
             TriggerButton::XButton2 => Self::XButton2,
             TriggerButton::Middle => Self::Middle,
+            TriggerButton::ShiftRight => Self::ShiftRight,
         }
     }
 }
@@ -42,8 +47,15 @@ impl From<HookButton> for TriggerButton {
             HookButton::XButton1 => Self::XButton1,
             HookButton::XButton2 => Self::XButton2,
             HookButton::Middle => Self::Middle,
+            HookButton::ShiftRight => Self::ShiftRight,
         }
     }
+}
+
+static RIGHT_CAPTURED: AtomicBool = AtomicBool::new(false);
+
+unsafe fn vk_down(vk: i32) -> bool {
+    (GetAsyncKeyState(vk) as u16 & 0x8000) != 0
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HookEvent {
@@ -167,6 +179,7 @@ fn decode_button(code: u8) -> Option<HookButton> {
         1 => Some(HookButton::XButton1),
         2 => Some(HookButton::XButton2),
         3 => Some(HookButton::Middle),
+        4 => Some(HookButton::ShiftRight),
         _ => None,
     }
 }
@@ -325,6 +338,9 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
     if msg != WM_MOUSEMOVE
         && msg != WM_MBUTTONDOWN
         && msg != WM_MBUTTONUP
+        && msg != WM_RBUTTONDOWN
+        && msg != WM_RBUTTONDBLCLK
+        && msg != WM_RBUTTONUP
         && msg != WM_XBUTTONDOWN
         && msg != WM_XBUTTONUP
     {
@@ -361,9 +377,28 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
         }
         return CallNextHookEx(None, code, wp, lp);
     }
-    let is_down = msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;
+    let is_down = msg == WM_MBUTTONDOWN
+        || msg == WM_XBUTTONDOWN
+        || msg == WM_RBUTTONDOWN
+        || msg == WM_RBUTTONDBLCLK;
     let button = if msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP {
         HookButton::Middle
+    } else if msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK {
+        if configured_trigger() != button_code(HookButton::ShiftRight)
+            || !vk_down(VK_SHIFT.0 as i32)
+            || vk_down(VK_CONTROL.0 as i32)
+            || vk_down(VK_MENU.0 as i32)
+            || vk_down(VK_LBUTTON.0 as i32)
+        {
+            return CallNextHookEx(None, code, wp, lp);
+        }
+        RIGHT_CAPTURED.store(true, Ordering::Release);
+        HookButton::ShiftRight
+    } else if msg == WM_RBUTTONUP {
+        if !RIGHT_CAPTURED.swap(false, Ordering::AcqRel) {
+            return CallNextHookEx(None, code, wp, lp);
+        }
+        HookButton::ShiftRight
     } else {
         match ((info.mouseData >> 16) & 0xffff) as u16 {
             1 => HookButton::XButton1,

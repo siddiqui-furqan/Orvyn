@@ -4,6 +4,10 @@ mod actions;
 mod config;
 mod dashboard_ui;
 mod discovery;
+pub mod file_tools;
+pub mod file_tools_drag;
+pub mod file_tools_studio;
+pub mod file_tools_wheel;
 mod gesture;
 mod hotkeys;
 mod icons;
@@ -14,7 +18,9 @@ mod runtime;
 mod selection;
 mod settings_ui;
 mod toast_ui;
+mod ui_design;
 mod ui_theme;
+pub mod v2_ui;
 mod vector_icons;
 
 use actions::{
@@ -60,6 +66,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WM_TRAY: u32 = WM_APP + 3;
 const WM_ACTIVATE_EXISTING: u32 = WM_APP + 50;
 const ID_OPEN_DASHBOARD: usize = 1000;
+const ID_OPEN_STUDIO: usize = 1007;
 const ID_ENABLE: usize = 1001;
 const ID_AUTOSTART: usize = 1002;
 const ID_RELOAD: usize = 1004;
@@ -215,6 +222,7 @@ impl App {
             Trigger::XButton2 => TriggerButton::XButton2,
             Trigger::Middle => TriggerButton::Middle,
             Trigger::XButton1 => TriggerButton::XButton1,
+            Trigger::ShiftRight => TriggerButton::ShiftRight,
         }
     }
 
@@ -259,6 +267,12 @@ impl App {
                 hook_error(),
             );
             settings_ui::refresh_settings_if_open(&self.cfg);
+            v2_ui::refresh_v2_if_open(
+                &self.cfg,
+                autostart_enabled(),
+                MouseHook::is_enabled(),
+                hook_error(),
+            );
         }
     }
 
@@ -320,6 +334,12 @@ impl App {
                     hook_error(),
                 );
                 settings_ui::refresh_settings_if_open(&self.cfg);
+                v2_ui::refresh_v2_if_open(
+                    &self.cfg,
+                    autostart_enabled(),
+                    MouseHook::is_enabled(),
+                    hook_error(),
+                );
             }
         }
     }
@@ -499,7 +519,9 @@ impl App {
         self.center_hover = 0.0;
         self.kbd_sel = None;
         self.last_cursor = unsafe { Self::cursor() };
-        if !self.cfg.settings.reduced_motion && self.cfg.settings.anim_open_ms > 0 {
+        if self.cfg.effective_anim_style() != config::WheelAnimStyle::None
+            && self.cfg.effective_open_ms() > 0
+        {
             self.open_at = Instant::now();
         }
     }
@@ -644,13 +666,14 @@ impl App {
             self.hit_test_at(cur)
         };
         if self.handle_slice_or_center(hit) {
-            let init_s = if self.cfg.settings.reduced_motion || self.cfg.settings.anim_open_ms == 0
+            let (init_s, init_p) = if self.cfg.effective_anim_style() == config::WheelAnimStyle::None
+                || self.cfg.effective_open_ms() == 0
             {
-                1.0
+                (1.0, 1.0)
             } else {
-                0.86
+                (0.86, 0.25)
             };
-            unsafe { self.render_and_present(init_s, 1.0) };
+            unsafe { self.render_and_present(init_s, 1.0, init_p) };
         }
     }
 
@@ -673,6 +696,7 @@ impl App {
                     TriggerButton::XButton1 => 0,
                     TriggerButton::XButton2 => 1,
                     TriggerButton::Middle => 2,
+                    TriggerButton::ShiftRight => 3,
                 });
                 self.reducer.reduce(GestureEvent::Finish { token });
                 self.effect_router.reset_after_finish(token);
@@ -687,7 +711,7 @@ impl App {
                     self.effect_router.reset_after_finish(token);
                     unsafe {
                         self.set_overlay_interactive(true);
-                        self.render_and_present(1.0, 1.0);
+                        self.render_and_present(1.0, 1.0, 1.0);
                         let _ = SetTimer(self.ctl, TIMER_ID, 16, None);
                     }
                 } else {
@@ -712,6 +736,7 @@ impl App {
                 TriggerButton::XButton1 => 0,
                 TriggerButton::XButton2 => 1,
                 TriggerButton::Middle => 2,
+                TriggerButton::ShiftRight => 3,
             });
             return;
         }
@@ -766,6 +791,7 @@ impl App {
                     TriggerButton::XButton1 => 0,
                     TriggerButton::XButton2 => 1,
                     TriggerButton::Middle => 2,
+                    TriggerButton::ShiftRight => 3,
                 });
             }
         }
@@ -795,6 +821,7 @@ impl App {
         unsafe {
             dashboard_ui::destroy_dashboard_window();
             settings_ui::destroy_settings_window();
+            v2_ui::destroy_v2_window();
             toast_ui::destroy_toast();
         }
         if let Some(d) = self.dib.take() {
@@ -928,13 +955,15 @@ impl App {
         self.last = Instant::now();
         self.last_cursor = Self::cursor();
 
-        let (init_scale, init_alpha) =
-            if self.cfg.settings.reduced_motion || self.cfg.settings.anim_open_ms == 0 {
-                (1.0, 1.0)
+        let (init_scale, init_alpha, init_p) =
+            if self.cfg.effective_anim_style() == config::WheelAnimStyle::None
+                || self.cfg.effective_open_ms() == 0
+            {
+                (1.0, 1.0, 1.0)
             } else {
-                (0.65, 0.0)
+                (0.65, 0.0, 0.0)
             };
-        self.render_and_present(init_scale, init_alpha);
+        self.render_and_present(init_scale, init_alpha, init_p);
         let _ = SetWindowPos(
             self.overlay,
             HWND_TOPMOST,
@@ -1008,29 +1037,35 @@ impl App {
             next_ct
         };
 
-        let (scale, alpha, done, animating);
+        let eff_style = self.cfg.effective_anim_style();
+        let eff_open_ms = self.cfg.effective_open_ms();
+        let eff_close_ms = self.cfg.effective_close_ms();
+        let (scale, alpha, anim_progress, done, animating);
         if !self.closing {
-            if self.cfg.settings.reduced_motion || self.cfg.settings.anim_open_ms == 0 {
+            if eff_style == config::WheelAnimStyle::None || eff_open_ms == 0 {
                 scale = 1.0;
                 alpha = 1.0;
+                anim_progress = 1.0;
                 done = false;
                 animating = false;
             } else {
-                let open_secs = (self.cfg.settings.anim_open_ms as f32 / 1000.0).max(0.001);
+                let open_secs = (eff_open_ms as f32 / 1000.0).max(0.001);
                 let p = (now.duration_since(self.open_at).as_secs_f32() / open_secs).min(1.0);
                 scale = 0.72 + 0.28 * ease_out_back(p);
                 let x = (p * 1.9).min(1.0);
                 alpha = x * x * (3.0 - 2.0 * x);
+                anim_progress = p;
                 done = false;
                 animating = p < 1.0;
             }
-        } else if self.cfg.settings.reduced_motion || self.cfg.settings.anim_close_ms == 0 {
+        } else if eff_style == config::WheelAnimStyle::None || eff_close_ms == 0 {
             scale = 1.0;
             alpha = 0.0;
+            anim_progress = 1.0;
             done = true;
             animating = true;
         } else {
-            let close_secs = (self.cfg.settings.anim_close_ms as f32 / 1000.0).max(0.001);
+            let close_secs = (eff_close_ms as f32 / 1000.0).max(0.001);
             let q = (now.duration_since(self.close_at).as_secs_f32() / close_secs).min(1.0);
             scale = if self.close_sel.is_some() {
                 1.0 + 0.04 * ease_out_cubic(q)
@@ -1038,6 +1073,7 @@ impl App {
                 1.0 - 0.08 * ease_out_cubic(q)
             };
             alpha = 1.0 - q;
+            anim_progress = 1.0;
             done = q >= 1.0;
             animating = true;
         }
@@ -1051,11 +1087,11 @@ impl App {
             return;
         }
         if animating || hover_changed || cursor_moved {
-            self.render_and_present(scale, alpha);
+            self.render_and_present(scale, alpha, anim_progress);
         }
     }
 
-    unsafe fn render_and_present(&mut self, scale: f32, alpha: f32) {
+    unsafe fn render_and_present(&mut self, scale: f32, alpha: f32, anim_progress: f32) {
         let (_, _, ctx_pill, is_sub) = self.resolve_level_slices();
         let center_icon = match &self.cfg.settings.center_action {
             CenterAction::WorkspacePicker => "workspace",
@@ -1108,6 +1144,8 @@ impl App {
             blur_radius,
             font_size,
             anim: scale,
+            anim_style: self.cfg.effective_anim_style(),
+            anim_progress,
             k,
             layout,
             center_hover,
@@ -1356,25 +1394,9 @@ unsafe fn show_menu(hwnd: HWND) {
     let Ok(menu) = CreatePopupMenu() else { return };
     let chk = |b: bool| if b { MF_CHECKED } else { MF_UNCHECKED };
     let _ = AppendMenuW(menu, MF_STRING, ID_OPEN_DASHBOARD, w!("Open Orvyn"));
-    let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, w!("Settings..."));
+    let _ = AppendMenuW(menu, MF_STRING, ID_OPEN_STUDIO, w!("Open File Tools"));
     let _ = SetMenuDefaultItem(menu, ID_OPEN_DASHBOARD as u32, 0);
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    let _ = AppendMenuW(
-        menu,
-        MF_STRING | chk(MouseHook::is_enabled()),
-        ID_ENABLE,
-        if hook_error().is_some() {
-            w!("Enabled (Hook Failed!)")
-        } else {
-            w!("Enabled")
-        },
-    );
-    let _ = AppendMenuW(
-        menu,
-        MF_STRING | chk(autostart_enabled()),
-        ID_AUTOSTART,
-        w!("Start with Windows"),
-    );
     if let Ok(ws_menu) = CreatePopupMenu() {
         let workspaces = with_app(|a| {
             a.cfg
@@ -1395,9 +1417,24 @@ unsafe fn show_menu(hwnd: HWND) {
         }
         let _ = AppendMenuW(menu, MF_POPUP, ws_menu.0 as usize, w!("Workspaces"));
     }
+    let _ = AppendMenuW(
+        menu,
+        MF_STRING | chk(MouseHook::is_enabled()),
+        ID_ENABLE,
+        if hook_error().is_some() {
+            w!("Launcher Enabled (Hook Failed!)")
+        } else {
+            w!("Enable Launcher")
+        },
+    );
+    let _ = AppendMenuW(
+        menu,
+        MF_STRING | chk(autostart_enabled()),
+        ID_AUTOSTART,
+        w!("Start with Windows"),
+    );
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-    let _ = AppendMenuW(menu, MF_STRING, ID_RELOAD, w!("Reload settings"));
-    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, w!("Settings"));
     let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit"));
     let mut p = POINT::default();
     let _ = GetCursorPos(&mut p);
@@ -1443,6 +1480,15 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             });
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == TIMER_DRAG_POLL => {
+            let triggered = DRAG_TRACKER.with(|t| t.borrow_mut().poll(file_tools_wheel::is_open()));
+            if let Some(mode) = triggered {
+                if let Some(cfg) = with_app(|a| a.cfg.clone()) {
+                    file_tools_wheel::open_file_wheel_from_drag(&cfg, mode);
+                }
+            }
+            LRESULT(0)
+        }
         WM_TIMER => {
             with_app(|a| a.on_timer());
             LRESULT(0)
@@ -1452,10 +1498,10 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             if sub == WM_LBUTTONDBLCLK {
                 let cfg = with_app(|a| a.cfg.clone());
                 if let Some(cfg) = cfg {
-                    dashboard_ui::open_dashboard_window(
+                    v2_ui::open_v2_window(
                         hwnd,
                         &cfg,
-                        DashboardMode::Dashboard,
+                        Some(v2_ui::state::Page::Home),
                         autostart_enabled(),
                         MouseHook::is_enabled(),
                         hook_error(),
@@ -1467,7 +1513,26 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         WM_HOTKEY => {
-            with_app(|a| a.handle_hotkey(wp.0 as i32));
+            let hk_id = wp.0 as i32;
+            if hk_id == ID_HOTKEY_CONVERT_WHEEL {
+                if let Some(cfg) = with_app(|a| a.cfg.clone()) {
+                    file_tools_wheel::open_file_wheel(
+                        &cfg,
+                        file_tools_wheel::FileWheelMode::Convert,
+                        Vec::new(),
+                    );
+                }
+            } else if hk_id == ID_HOTKEY_EDIT_WHEEL {
+                if let Some(cfg) = with_app(|a| a.cfg.clone()) {
+                    file_tools_wheel::open_file_wheel(
+                        &cfg,
+                        file_tools_wheel::FileWheelMode::Edit,
+                        Vec::new(),
+                    );
+                }
+            } else {
+                with_app(|a| a.handle_hotkey(hk_id));
+            }
             LRESULT(0)
         }
         WM_COMMAND => {
@@ -1476,10 +1541,23 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 ID_OPEN_DASHBOARD => {
                     let cfg = with_app(|a| a.cfg.clone());
                     if let Some(cfg) = cfg {
-                        dashboard_ui::open_dashboard_window(
+                        v2_ui::open_v2_window(
                             hwnd,
                             &cfg,
-                            DashboardMode::Dashboard,
+                            Some(v2_ui::state::Page::Home),
+                            autostart_enabled(),
+                            MouseHook::is_enabled(),
+                            hook_error(),
+                        );
+                    }
+                }
+                ID_OPEN_STUDIO => {
+                    let cfg = with_app(|a| a.cfg.clone());
+                    if let Some(cfg) = cfg {
+                        v2_ui::open_v2_window(
+                            hwnd,
+                            &cfg,
+                            Some(v2_ui::state::Page::FileTools),
                             autostart_enabled(),
                             MouseHook::is_enabled(),
                             hook_error(),
@@ -1501,6 +1579,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                             now,
                             hook_error(),
                         );
+                        v2_ui::refresh_v2_if_open(&app.cfg, autostart_enabled(), now, hook_error());
                         app.cfg.effective_dark()
                     })
                     .unwrap_or(true);
@@ -1520,12 +1599,25 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                             MouseHook::is_enabled(),
                             hook_error(),
                         );
+                        v2_ui::refresh_v2_if_open(
+                            &a.cfg,
+                            autostart_enabled(),
+                            MouseHook::is_enabled(),
+                            hook_error(),
+                        );
                     });
                 }
                 ID_SETTINGS => {
                     let cfg = with_app(|a| a.cfg.clone());
                     if let Some(cfg) = cfg {
-                        settings_ui::open_settings_window(hwnd, &cfg);
+                        v2_ui::open_v2_window(
+                            hwnd,
+                            &cfg,
+                            Some(v2_ui::state::Page::Settings),
+                            autostart_enabled(),
+                            MouseHook::is_enabled(),
+                            hook_error(),
+                        );
                     }
                 }
                 ID_RELOAD => reload(),
@@ -1550,6 +1642,141 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 }
                 _ => {}
             }
+            LRESULT(0)
+        }
+        v2_ui::WM_V2_APPLIED => {
+            if let Some(cfg) = v2_ui::take_pending_config() {
+                let dark = cfg.effective_dark();
+                with_app(|a| a.apply_config(cfg, false));
+                toast_ui::show_toast(ToastKind::Success, "Settings saved", None, dark);
+            }
+            LRESULT(0)
+        }
+        v2_ui::WM_V2_REQUEST_TRY_WHEEL => {
+            if let Some(pending) = v2_ui::take_pending_config() {
+                with_app(|a| {
+                    a.cfg = pending;
+                    let cur = App::cursor();
+                    a.open_interactive_at(cur);
+                });
+            } else {
+                with_app(|a| {
+                    let cur = App::cursor();
+                    a.open_interactive_at(cur);
+                });
+            }
+            LRESULT(0)
+        }
+        v2_ui::WM_V2_TOGGLE_ENABLED => {
+            let now = !MouseHook::is_enabled();
+            MouseHook::set_enabled(now);
+            with_app(|a| {
+                if !now {
+                    if let Some(g) = a.reducer.active_gesture() {
+                        a.cancel_gesture(g.token, CancelReason::Disabled, false);
+                    }
+                }
+                v2_ui::refresh_v2_if_open(&a.cfg, autostart_enabled(), now, hook_error());
+            });
+            LRESULT(0)
+        }
+        v2_ui::WM_V2_TOGGLE_AUTOSTART => {
+            set_autostart(!autostart_enabled());
+            with_app(|a| {
+                v2_ui::refresh_v2_if_open(
+                    &a.cfg,
+                    autostart_enabled(),
+                    MouseHook::is_enabled(),
+                    hook_error(),
+                );
+            });
+            LRESULT(0)
+        }
+        v2_ui::WM_V2_TOGGLE_SHOW_ON_LAUNCH => {
+            with_app(|a| {
+                a.cfg.settings.show_dashboard_on_launch = !a.cfg.settings.show_dashboard_on_launch;
+                if !a.read_only_config {
+                    let _ = config::save_v1(&a.cfg);
+                }
+                v2_ui::refresh_v2_if_open(
+                    &a.cfg,
+                    autostart_enabled(),
+                    MouseHook::is_enabled(),
+                    hook_error(),
+                );
+            });
+            LRESULT(0)
+        }
+        v2_ui::WM_V2_SELECT_WORKSPACE => {
+            let idx = wp.0;
+            let pending = v2_ui::take_pending_config();
+            with_app(|a| {
+                if let Some(draft) = pending {
+                    let target_id = draft
+                        .workspaces
+                        .get(idx)
+                        .map(|w| w.id.clone())
+                        .unwrap_or_else(|| draft.active_workspace.clone());
+                    let mut next = draft;
+                    if next.workspaces.iter().any(|w| w.id == target_id) {
+                        next.active_workspace = target_id;
+                    }
+                    if !a.read_only_config {
+                        let _ = config::save_v1(&next);
+                    }
+                    a.apply_config(next, a.read_only_config);
+                    let name = a.cfg.active_workspace_ref().name.clone();
+                    toast_ui::show_toast(
+                        ToastKind::Info,
+                        &format!("Workspace: {name}"),
+                        None,
+                        a.cfg.effective_dark(),
+                    );
+                } else if let Some(ws_id) = a.cfg.workspaces.get(idx).map(|w| w.id.clone()) {
+                    a.switch_workspace(&ws_id);
+                    let name = a.cfg.active_workspace_ref().name.clone();
+                    toast_ui::show_toast(
+                        ToastKind::Info,
+                        &format!("Workspace: {name}"),
+                        None,
+                        a.cfg.effective_dark(),
+                    );
+                }
+            });
+            LRESULT(0)
+        }
+        v2_ui::WM_V2_FINISH_ONBOARDING => {
+            with_app(|a| {
+                a.cfg.settings.onboarding_completed = true;
+                if !a.read_only_config {
+                    let _ = config::save_v1(&a.cfg);
+                }
+                toast_ui::show_toast(
+                    ToastKind::Success,
+                    "Orvyn is ready in the system tray",
+                    Some("Hold your mouse trigger anywhere to open the wheel."),
+                    a.cfg.effective_dark(),
+                );
+            });
+            LRESULT(0)
+        }
+        v2_ui::WM_V2_QUIT => {
+            tray_remove(hwnd);
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        v2_ui::WM_V2_RELOAD => {
+            reload();
+            LRESULT(0)
+        }
+        v2_ui::WM_V2_RECORDING_STATE => {
+            with_app(|a| {
+                if wp.0 != 0 {
+                    a.hotkeys.unregister_all(hwnd);
+                } else {
+                    let _ = a.hotkeys.apply(hwnd, &a.cfg);
+                }
+            });
             LRESULT(0)
         }
         dashboard_ui::WM_DASHBOARD_TRY_WHEEL => {
@@ -1702,6 +1929,10 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             });
             LRESULT(0)
         }
+        toast_ui::WM_ORVYN_TOAST => {
+            toast_ui::drain_posted_toasts();
+            LRESULT(0)
+        }
         settings_ui::WM_SETTINGS_APPLIED => {
             if let Some(cfg) = settings_ui::take_pending_config() {
                 let dark = cfg.effective_dark();
@@ -1729,6 +1960,10 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 }
                 tray_update_icon(hwnd);
             }
+            v2_ui::on_system_setting_change();
+            if let Some(cfg) = with_app(|a| a.cfg.clone()) {
+                file_tools_studio::on_system_theme_change(&cfg);
+            }
             LRESULT(0)
         }
         m if m != 0 && m == TASKBAR_MSG.load(Relaxed) => {
@@ -1740,16 +1975,22 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 1 => {
                     let cfg = with_app(|a| a.cfg.clone());
                     if let Some(cfg) = cfg {
-                        settings_ui::open_settings_window(hwnd, &cfg);
+                        v2_ui::open_v2_window(
+                            hwnd,
+                            &cfg,
+                            Some(v2_ui::state::Page::Settings),
+                            autostart_enabled(),
+                            MouseHook::is_enabled(),
+                            hook_error(),
+                        );
                     }
                 }
                 2 => {
                     let cfg = with_app(|a| a.cfg.clone());
                     if let Some(cfg) = cfg {
-                        dashboard_ui::open_dashboard_window(
+                        v2_ui::open_v2_onboarding(
                             hwnd,
                             &cfg,
-                            DashboardMode::Welcome,
                             autostart_enabled(),
                             MouseHook::is_enabled(),
                             hook_error(),
@@ -1759,10 +2000,10 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 _ => {
                     let cfg = with_app(|a| a.cfg.clone());
                     if let Some(cfg) = cfg {
-                        dashboard_ui::open_dashboard_window(
+                        v2_ui::open_v2_window(
                             hwnd,
                             &cfg,
-                            DashboardMode::Dashboard,
+                            Some(v2_ui::state::Page::Home),
                             autostart_enabled(),
                             MouseHook::is_enabled(),
                             hook_error(),
@@ -1804,7 +2045,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     if !a.nav_stack.is_empty() {
                         a.nav_stack.pop();
                         a.refresh_level_visuals();
-                        a.render_and_present(1.0, 1.0);
+                        a.render_and_present(1.0, 1.0, 1.0);
                     } else {
                         a.start_closing(None);
                     }
@@ -1832,7 +2073,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     a.switch_workspace(&next_id);
                     a.nav_stack.clear();
                     a.refresh_level_visuals();
-                    a.render_and_present(1.0, 1.0);
+                    a.render_and_present(1.0, 1.0, 1.0);
                 }
             });
             LRESULT(0)
@@ -1849,14 +2090,14 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     if !a.nav_stack.is_empty() {
                         a.nav_stack.pop();
                         a.refresh_level_visuals();
-                        a.render_and_present(1.0, 1.0);
+                        a.render_and_present(1.0, 1.0, 1.0);
                     } else {
                         a.start_closing(None);
                     }
                 } else if vk == VK_RETURN.0 || vk == VK_SPACE.0 {
                     if let Some(idx) = a.kbd_sel {
                         if a.handle_slice_or_center(HitResult::Slice(idx)) {
-                            a.render_and_present(1.0, 1.0);
+                            a.render_and_present(1.0, 1.0, 1.0);
                         }
                     } else {
                         let cur = App::cursor();
@@ -1868,7 +2109,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                         for (i, h) in a.hover.iter_mut().enumerate() {
                             *h = if i == 0 { 1.0 } else { 0.0 };
                         }
-                        a.render_and_present(1.0, 1.0);
+                        a.render_and_present(1.0, 1.0, 1.0);
                     }
                 } else if vk == VK_RIGHT.0 || vk == VK_DOWN.0 || vk == VK_TAB.0 {
                     let len = a.tile_slices.len();
@@ -1878,7 +2119,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                         for (i, h) in a.hover.iter_mut().enumerate() {
                             *h = if i == next { 1.0 } else { 0.0 };
                         }
-                        a.render_and_present(1.0, 1.0);
+                        a.render_and_present(1.0, 1.0, 1.0);
                     }
                 } else if vk == VK_LEFT.0 || vk == VK_UP.0 {
                     let len = a.tile_slices.len();
@@ -1888,7 +2129,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                         for (i, h) in a.hover.iter_mut().enumerate() {
                             *h = if i == next { 1.0 } else { 0.0 };
                         }
-                        a.render_and_present(1.0, 1.0);
+                        a.render_and_present(1.0, 1.0, 1.0);
                     }
                 } else if (0x31..=0x39).contains(&vk) {
                     let idx = (vk - 0x31) as usize;
@@ -1896,7 +2137,7 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                         a.switch_workspace(&ws_id);
                         a.nav_stack.clear();
                         a.refresh_level_visuals();
-                        a.render_and_present(1.0, 1.0);
+                        a.render_and_present(1.0, 1.0, 1.0);
                     }
                 }
             });
@@ -1943,16 +2184,366 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
 
 // ------------------------------------------------------------------ entry point
 
+const ID_HOTKEY_CONVERT_WHEEL: i32 = 9001;
+const ID_HOTKEY_EDIT_WHEEL: i32 = 9002;
+const TIMER_DRAG_POLL: usize = 9003;
+
+thread_local! {
+    static DRAG_TRACKER: std::cell::RefCell<file_tools_drag::ExplorerDragTracker> =
+        std::cell::RefCell::new(file_tools_drag::ExplorerDragTracker::default());
+}
+
+unsafe fn register_file_wheel_hotkeys(hwnd: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, HOT_KEY_MODIFIERS, VK_F8, VK_F9};
+    let _ = RegisterHotKey(hwnd, ID_HOTKEY_CONVERT_WHEEL, HOT_KEY_MODIFIERS(0), VK_F8.0 as u32);
+    let _ = RegisterHotKey(hwnd, ID_HOTKEY_EDIT_WHEEL, HOT_KEY_MODIFIERS(0), VK_F9.0 as u32);
+}
+
+unsafe fn unregister_file_wheel_hotkeys(hwnd: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey;
+    let _ = UnregisterHotKey(hwnd, ID_HOTKEY_CONVERT_WHEEL);
+    let _ = UnregisterHotKey(hwnd, ID_HOTKEY_EDIT_WHEEL);
+}
+
+fn extract_archive_cli(in_path: &std::path::Path, dest: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    if !in_path.exists() {
+        return Err(format!("Archive file not found: {}", in_path.display()));
+    }
+    let ext = in_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "zip" {
+        file_tools::archive_ops::extract_zip(in_path, dest)
+    } else {
+        let rt = file_tools::engine::CapabilityRegistry::discover(
+            &file_tools::engines_dir(),
+            &file_tools::engines_config_path(),
+        );
+        let exe = rt
+            .engines
+            .iter()
+            .find(|e| e.manifest.id == "archive-7z")
+            .and_then(|e| e.resolved_path.clone());
+        match exe {
+            Some(p) => {
+                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                file_tools::archive_ops::extract_with_7z(&p, in_path, dest, &cancel)
+            }
+            None => Err(format!(
+                "Cannot extract '.{ext}': 7-Zip engine not found. Install 7-Zip or configure it in File Tools Studio."
+            )),
+        }
+    }
+}
+
+fn try_run_cli(args: &[String]) -> Option<i32> {
+    if args.len() < 2 {
+        return None;
+    }
+    let cmd = args[1].to_ascii_lowercase();
+    match cmd.as_str() {
+        "--help" | "-h" | "help" => {
+            println!("Orvyn V2 — Native Windows Radial Launcher & File Tools");
+            println!("Usage:");
+            println!("  orvyn [--portable] [--dashboard | --settings | --studio | --welcome]");
+            println!("  orvyn convert <input> --to <ext> [--out <dir>] [--quality <1-100>]");
+            println!("  orvyn convert <archive.zip|7z|rar|tar> --extract [--out <dir>]");
+            println!("  orvyn image resize <input> --width <px> [--height <px>] [--out <dir>]");
+            println!("  orvyn image rotate <input> --deg <90|180|270> [--out <dir>]");
+            println!("  orvyn image strip-exif <input> [--out <dir>]");
+            println!("  orvyn image watermark <input> --text <label> [--out <dir>]");
+            println!("  orvyn pdf inspect <input.pdf>");
+            println!("  orvyn pdf merge <a.pdf> <b.pdf> [...] --out <out.pdf>");
+            println!("  orvyn pdf split <input.pdf> --pages <1,2,3> --out <out.pdf>");
+            println!("  orvyn pdf rotate <input.pdf> --deg <90|180|270> --out <out.pdf>");
+            println!("  orvyn archive create <file_or_dir>... --out <archive.zip>");
+            println!("  orvyn archive inspect <archive.zip>");
+            println!("  orvyn explorer <install | remove | status>");
+            Some(0)
+        }
+        "explorer" if args.len() >= 3 => {
+            match args[2].as_str() {
+                "status" => {
+                    println!(
+                        "{}",
+                        if file_tools::explorer::is_explorer_menu_installed() {
+                            "installed"
+                        } else {
+                            "not_installed"
+                        }
+                    );
+                    Some(0)
+                }
+                "install" => match std::env::current_exe()
+                    .map_err(|e| e.to_string())
+                    .and_then(|exe| file_tools::explorer::install_explorer_menu(&exe))
+                {
+                    Ok(()) => { println!("installed"); Some(0) }
+                    Err(e) => { eprintln!("Error: {e}"); Some(1) }
+                },
+                "remove" => match file_tools::explorer::remove_explorer_menu() {
+                    Ok(()) => { println!("removed"); Some(0) }
+                    Err(e) => { eprintln!("Error: {e}"); Some(1) }
+                },
+                other => { eprintln!("Unknown explorer command '{other}'"); Some(1) }
+            }
+        }
+        "convert" => {
+            let mut input: Option<String> = None;
+            let mut to_fmt: Option<String> = None;
+            let mut out_dir: Option<String> = None;
+            let mut quality: Option<u8> = None;
+            let mut extract = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--to" if i + 1 < args.len() => {
+                        to_fmt = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--out" if i + 1 < args.len() => {
+                        out_dir = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--quality" if i + 1 < args.len() => {
+                        quality = args[i + 1].parse::<u8>().ok();
+                        i += 2;
+                    }
+                    "--extract" => {
+                        extract = true;
+                        i += 1;
+                    }
+                    a if !a.starts_with('-') && input.is_none() => {
+                        input = Some(a.to_string());
+                        i += 1;
+                    }
+                    _ => i += 1,
+                }
+            }
+            let Some(in_p) = input else {
+                eprintln!("Usage: orvyn convert <input> (--to <ext> | --extract) [--out <dir>] [--quality <1-100>]");
+                return Some(1);
+            };
+            let in_path = std::path::PathBuf::from(&in_p);
+            let dest = out_dir
+                .map(std::path::PathBuf::from)
+                .or_else(|| in_path.parent().map(|p| p.to_path_buf()))
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            if extract {
+                return match extract_archive_cli(&in_path, &dest) {
+                    Ok(p) => { println!("{}", p.display()); Some(0) }
+                    Err(e) => { eprintln!("Error: {e}"); Some(1) }
+                };
+            }
+            let Some(fmt) = to_fmt else {
+                eprintln!("Usage: orvyn convert <input> --to <ext> [--out <dir>] [--quality <1-100>]");
+                return Some(1);
+            };
+            let in_ext = in_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let in_norm = file_tools::builtin_workers::normalize_ext(&in_ext);
+            let fmt_norm = file_tools::builtin_workers::normalize_ext(&fmt);
+            let res = if in_norm == fmt_norm {
+                Err(format!(
+                    "Skipping no-op conversion: file is already '.{}'",
+                    fmt_norm.to_ascii_uppercase()
+                ))
+            } else if file_tools::image_ops::is_supported_image_ext(&in_norm)
+                && file_tools::image_ops::is_supported_image_ext(&fmt_norm)
+            {
+                file_tools::image_ops::convert_image(&in_path, &dest, &fmt_norm, quality)
+            } else {
+                let job_id = file_tools::queue::next_job_id("cli");
+                file_tools::builtin_workers::run_builtin_conversion(&in_path, &dest, &fmt_norm, &job_id)
+            };
+            match res {
+                Ok(out_path) => { println!("{}", out_path.display()); Some(0) }
+                Err(e) => { eprintln!("Error: {e}"); Some(1) }
+            }
+        }
+        "image" if args.len() >= 4 => {
+            let sub = args[2].as_str();
+            let in_path = std::path::PathBuf::from(&args[3]);
+            let mut width: Option<u32> = None;
+            let mut height: Option<u32> = None;
+            let mut deg: u16 = 90;
+            let mut wm_text: String = "ORVYN".into();
+            let mut out_dir = in_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
+            let mut i = 4;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--width" if i + 1 < args.len() => { width = args[i + 1].parse().ok(); i += 2; }
+                    "--height" if i + 1 < args.len() => { height = args[i + 1].parse().ok(); i += 2; }
+                    "--deg" | "--degrees" if i + 1 < args.len() => {
+                        match args[i + 1].parse::<u16>() {
+                            Ok(v) if matches!(v % 360, 0 | 90 | 180 | 270) => deg = v % 360,
+                            _ => {
+                                eprintln!("Error: Invalid rotation degrees '{}'. Use 90, 180, or 270.", args[i + 1]);
+                                return Some(1);
+                            }
+                        }
+                        i += 2;
+                    }
+                    "--text" if i + 1 < args.len() => { wm_text = args[i + 1].clone(); i += 2; }
+                    "--out" if i + 1 < args.len() => { out_dir = std::path::PathBuf::from(&args[i + 1]); i += 2; }
+                    _ => i += 1,
+                }
+            }
+            let res = match sub {
+                "resize" => file_tools::image_ops::resize_image(&in_path, &out_dir, width, height, None, None),
+                "rotate" => file_tools::image_ops::rotate_image(&in_path, &out_dir, deg),
+                "strip-exif" => file_tools::image_ops::strip_metadata(&in_path, &out_dir, None),
+                "watermark" => file_tools::image_ops::watermark_image(&in_path, &out_dir, &wm_text, 0.72),
+                _ => Err(format!("Unknown image command '{sub}'")),
+            };
+            match res {
+                Ok(p) => { println!("{}", p.display()); Some(0) }
+                Err(e) => { eprintln!("Error: {e}"); Some(1) }
+            }
+        }
+        "pdf" if args.len() >= 4 => {
+            let sub = args[2].as_str();
+            let mut files = Vec::new();
+            let mut out_path: Option<std::path::PathBuf> = None;
+            let mut pages: Vec<u32> = Vec::new();
+            let mut deg: i64 = 90;
+            let mut i = 3;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--out" if i + 1 < args.len() => { out_path = Some(std::path::PathBuf::from(&args[i + 1])); i += 2; }
+                    "--pages" if i + 1 < args.len() => {
+                        match file_tools::pdf_ops::parse_page_ranges(&args[i + 1]) {
+                            Ok(parsed) => pages = parsed,
+                            Err(e) => { eprintln!("Error: {e}"); return Some(1); }
+                        }
+                        i += 2;
+                    }
+                    "--deg" | "--degrees" if i + 1 < args.len() => {
+                        match args[i + 1].parse::<u16>() {
+                            Ok(v) if matches!(v % 360, 0 | 90 | 180 | 270) => deg = (v % 360) as i64,
+                            _ => {
+                                eprintln!("Error: Invalid rotation degrees '{}'. Use 90, 180, or 270.", args[i + 1]);
+                                return Some(1);
+                            }
+                        }
+                        i += 2;
+                    }
+                    a if !a.starts_with('-') => { files.push(std::path::PathBuf::from(a)); i += 1; }
+                    _ => i += 1,
+                }
+            }
+            match sub {
+                "inspect" => match files.first().ok_or("Missing PDF path").and_then(|p| file_tools::pdf_ops::inspect_pdf(p).map_err(|e| Box::leak(e.into_boxed_str()) as &str)) {
+                    Ok(info) => { println!("version={} pages={} objects={}", info.version, info.page_count, info.object_count); Some(0) }
+                    Err(e) => { eprintln!("Error: {e}"); Some(1) }
+                },
+                "merge" => {
+                    let out = out_path.unwrap_or_else(|| std::path::PathBuf::from("merged.pdf"));
+                    match file_tools::pdf_ops::merge_pdfs(&files, &out) {
+                        Ok(p) => { println!("{}", p.display()); Some(0) }
+                        Err(e) => { eprintln!("Error: {e}"); Some(1) }
+                    }
+                }
+                "split" => {
+                    let Some(src) = files.first() else { eprintln!("Missing PDF path"); return Some(1); };
+                    let out = out_path.unwrap_or_else(|| std::path::PathBuf::from("extracted.pdf"));
+                    match file_tools::pdf_ops::extract_pdf_pages(src, &pages, &out) {
+                        Ok(p) => { println!("{}", p.display()); Some(0) }
+                        Err(e) => { eprintln!("Error: {e}"); Some(1) }
+                    }
+                }
+                "rotate" => {
+                    let Some(src) = files.first() else { eprintln!("Missing PDF path"); return Some(1); };
+                    let out = out_path.unwrap_or_else(|| std::path::PathBuf::from("rotated.pdf"));
+                    match file_tools::pdf_ops::rotate_pdf(src, deg, &out) {
+                        Ok(p) => { println!("{}", p.display()); Some(0) }
+                        Err(e) => { eprintln!("Error: {e}"); Some(1) }
+                    }
+                }
+                _ => { eprintln!("Unknown pdf command '{sub}'"); Some(1) }
+            }
+        }
+        "archive" if args.len() >= 4 => {
+            let sub = args[2].as_str();
+            let mut files = Vec::new();
+            let mut out_path: Option<std::path::PathBuf> = None;
+            let mut i = 3;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--out" if i + 1 < args.len() => { out_path = Some(std::path::PathBuf::from(&args[i + 1])); i += 2; }
+                    a if !a.starts_with('-') => { files.push(std::path::PathBuf::from(a)); i += 1; }
+                    _ => i += 1,
+                }
+            }
+            match sub {
+                "create" => {
+                    let out = out_path.unwrap_or_else(|| std::path::PathBuf::from("archive.zip"));
+                    match file_tools::archive_ops::create_zip(&files, &out) {
+                        Ok(p) => { println!("{}", p.display()); Some(0) }
+                        Err(e) => { eprintln!("Error: {e}"); Some(1) }
+                    }
+                }
+                "inspect" => {
+                    let Some(src) = files.first() else { eprintln!("Missing archive path"); return Some(1); };
+                    match file_tools::archive_ops::inspect_zip(src) {
+                        Ok(entries) => {
+                            for e in entries {
+                                println!("{} ({} bytes)", e.name, e.uncompressed_bytes);
+                            }
+                            Some(0)
+                        }
+                        Err(e) => { eprintln!("Error: {e}"); Some(1) }
+                    }
+                }
+                "extract" => {
+                    let Some(src) = files.first() else {
+                        eprintln!("Usage: orvyn archive extract <archive> --out <directory>");
+                        return Some(1);
+                    };
+                    let dest = out_path
+                        .or_else(|| src.parent().map(|p| p.to_path_buf()))
+                        .unwrap_or_else(|| std::path::PathBuf::from("."));
+                    match extract_archive_cli(src, &dest) {
+                        Ok(p) => { println!("{}", p.display()); Some(0) }
+                        Err(e) => { eprintln!("Error: {e}"); Some(1) }
+                    }
+                }
+                _ => { eprintln!("Unknown archive command '{sub}'. Use create, inspect, or extract."); Some(1) }
+            }
+        }
+        _ => None,
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = try_run_cli(&args) {
+        std::process::exit(code);
+    }
     let force_portable = args.iter().any(|a| a == "--portable");
     let force_welcome = args.iter().any(|a| a == "--welcome");
     let force_dashboard = args.iter().any(|a| a == "--dashboard");
     let force_settings = args.iter().any(|a| a == "--settings");
+    let force_studio = args.iter().any(|a| a == "--studio");
+    let force_convert_wheel = args.iter().any(|a| a == "--convert-wheel");
+    let force_edit_wheel = args.iter().any(|a| a == "--edit-wheel");
+    let wheel_files: Vec<std::path::PathBuf> = args
+        .iter()
+        .skip(1)
+        .filter(|a| !a.starts_with('-'))
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.exists())
+        .collect();
 
     let storage = config::init_storage_mode(force_portable);
 
     unsafe {
+        let _ = windows::Win32::System::Ole::OleInitialize(None);
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _mutex = CreateMutexW(None, true, w!("Local\\OrvynSingleInstance"));
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -2009,6 +2600,7 @@ fn main() {
         ) else {
             return;
         };
+        toast_ui::register_main_hwnd(ctl);
         let Ok(overlay) = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
             w!("OrvynOverlay"),
@@ -2053,7 +2645,10 @@ fn main() {
         let mut text = TextEngine::new();
         text.set_font(&cfg.settings.font_family);
 
-        let show_welcome = force_welcome || !cfg.settings.onboarding_completed;
+        let show_welcome = !force_studio
+            && !force_convert_wheel
+            && !force_edit_wheel
+            && (force_welcome || !cfg.settings.onboarding_completed);
         let show_dash = !show_welcome && (force_dashboard || cfg.settings.show_dashboard_on_launch);
         let cfg_clone = cfg.clone();
 
@@ -2105,26 +2700,57 @@ fn main() {
         tray_add(ctl);
 
         if show_welcome {
-            dashboard_ui::open_dashboard_window(
+            v2_ui::open_v2_onboarding(
                 ctl,
                 &cfg_clone,
-                DashboardMode::Welcome,
                 autostart_enabled(),
                 MouseHook::is_enabled(),
                 hook_error(),
             );
         } else if show_dash {
-            dashboard_ui::open_dashboard_window(
+            v2_ui::open_v2_window(
                 ctl,
                 &cfg_clone,
-                DashboardMode::Dashboard,
+                Some(v2_ui::state::Page::Home),
                 autostart_enabled(),
                 MouseHook::is_enabled(),
                 hook_error(),
             );
         }
         if force_settings {
-            settings_ui::open_settings_window(ctl, &cfg_clone);
+            v2_ui::open_v2_window(
+                ctl,
+                &cfg_clone,
+                Some(v2_ui::state::Page::Settings),
+                autostart_enabled(),
+                MouseHook::is_enabled(),
+                hook_error(),
+            );
+        }
+        if force_studio {
+            v2_ui::open_v2_window(
+                ctl,
+                &cfg_clone,
+                Some(v2_ui::state::Page::FileTools),
+                autostart_enabled(),
+                MouseHook::is_enabled(),
+                hook_error(),
+            );
+        }
+        register_file_wheel_hotkeys(ctl);
+        let _ = SetTimer(ctl, TIMER_DRAG_POLL, 40, None);
+        if force_convert_wheel {
+            file_tools_wheel::open_file_wheel(
+                &cfg_clone,
+                file_tools_wheel::FileWheelMode::Convert,
+                wheel_files.clone(),
+            );
+        } else if force_edit_wheel {
+            file_tools_wheel::open_file_wheel(
+                &cfg_clone,
+                file_tools_wheel::FileWheelMode::Edit,
+                wheel_files.clone(),
+            );
         }
 
         if let Some(fb) = &storage.fallback_reason {
@@ -2165,11 +2791,82 @@ fn main() {
 
         with_app(|a| a.shutdown());
         drop(hook);
+        let _ = KillTimer(ctl, TIMER_DRAG_POLL);
+        unregister_file_wheel_hotkeys(ctl);
         tray_remove(ctl);
+        windows::Win32::System::Ole::OleUninitialize();
         let icon_raw = TRAY_ICON.swap(0, Relaxed);
         if icon_raw != 0 {
             let _ = DestroyIcon(HICON(icon_raw as *mut c_void));
         }
         timeEndPeriod(1);
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn cli_image_rotate_degrees_and_archive_extract_round_trip() {
+        let dir = std::env::temp_dir().join(format!(
+            "orvyn_cli_reg_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("sample.png");
+        image::RgbaImage::from_pixel(32, 20, image::Rgba([56, 189, 248, 255]))
+            .save(&src)
+            .unwrap();
+
+        let rot180_args: Vec<String> = [
+            "orvyn", "image", "rotate", src.to_str().unwrap(), "--degrees", "180",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(try_run_cli(&rot180_args), Some(0));
+        assert!(dir.join("sample (rot180).png").exists());
+
+        let bad_deg_args: Vec<String> = [
+            "orvyn", "image", "rotate", src.to_str().unwrap(), "--degrees", "45",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(try_run_cli(&bad_deg_args), Some(1));
+
+        let zip_path = dir.join("pack.zip");
+        let create_args: Vec<String> = [
+            "orvyn", "archive", "create", src.to_str().unwrap(), "--out", zip_path.to_str().unwrap(),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(try_run_cli(&create_args), Some(0));
+        assert!(zip_path.exists());
+
+        let ext_dir = dir.join("out_dir");
+        let extract_args: Vec<String> = [
+            "orvyn", "archive", "extract", zip_path.to_str().unwrap(), "--out", ext_dir.to_str().unwrap(),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(try_run_cli(&extract_args), Some(0));
+        assert!(ext_dir.join("pack").join("sample.png").exists());
+
+        let missing_args: Vec<String> = [
+            "orvyn", "archive", "extract", dir.join("nope.zip").to_str().unwrap(), "--out", ext_dir.to_str().unwrap(),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(try_run_cli(&missing_args), Some(1));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

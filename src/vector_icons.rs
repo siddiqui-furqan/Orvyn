@@ -198,6 +198,12 @@ pub const VECTOR_ICONS: &[VectorIconMeta] = &[
         keywords: "file document note",
     },
     VectorIconMeta {
+        id: "file_tools",
+        label: "File Tools",
+        category: "System",
+        keywords: "file tools convert edit batch transform",
+    },
+    VectorIconMeta {
         id: "link",
         label: "Link",
         category: "Web",
@@ -801,6 +807,41 @@ pub fn draw_vector_icon(
             pb.line_to(18.2, 8.5);
             stroke_cmds(pb);
         }
+        "file_tools" => {
+            // Dual-layer conversion cards with bidirectional swap arrows
+            let mut pb = PathBuilder::new();
+            // Front document card (bottom-right)
+            pb.move_to(10.5, 9.5);
+            pb.line_to(18.5, 9.5);
+            pb.line_to(20.5, 11.5);
+            pb.line_to(20.5, 20.5);
+            pb.line_to(10.5, 20.5);
+            pb.close();
+            // Back card frame (top-left)
+            pb.move_to(13.5, 6.5);
+            pb.line_to(13.5, 4.0);
+            pb.line_to(4.0, 4.0);
+            pb.line_to(4.0, 15.0);
+            pb.line_to(7.5, 15.0);
+            // Convert arrow: right-ward (top)
+            pb.move_to(16.0, 4.5);
+            pb.line_to(20.0, 4.5);
+            pb.move_to(18.2, 2.7);
+            pb.line_to(20.2, 4.5);
+            pb.line_to(18.2, 6.3);
+            // Edit/convert glyph inside front card
+            pb.move_to(13.2, 14.2);
+            pb.line_to(17.8, 14.2);
+            pb.move_to(13.2, 17.2);
+            pb.line_to(16.2, 17.2);
+            // Return arrow: left-ward (bottom-left)
+            pb.move_to(7.8, 19.2);
+            pb.line_to(3.8, 19.2);
+            pb.move_to(5.6, 17.4);
+            pb.line_to(3.6, 19.2);
+            pb.line_to(5.6, 21.0);
+            stroke_cmds(pb);
+        }
         "link" => {
             let mut pb = PathBuilder::new();
             pb.move_to(10.0, 14.0);
@@ -829,6 +870,191 @@ pub fn draw_vector_icon(
                 }
             }
             pb.close();
+            stroke_cmds(pb);
+        }
+        "check" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(5.0, 12.5);
+            pb.line_to(9.8, 17.2);
+            pb.line_to(19.0, 7.2);
+            stroke_cmds(pb);
+        }
+        "close" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(6.2, 6.2);
+            pb.line_to(17.8, 17.8);
+            pb.move_to(17.8, 6.2);
+            pb.line_to(6.2, 17.8);
+            stroke_cmds(pb);
+        }
+        "plus" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(12.0, 5.2);
+            pb.line_to(12.0, 18.8);
+            pb.move_to(5.2, 12.0);
+            pb.line_to(18.8, 12.0);
+            stroke_cmds(pb);
+        }
+        "trash" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(4.5, 6.8);
+            pb.line_to(19.5, 6.8);
+            pb.move_to(9.2, 6.8);
+            pb.line_to(9.2, 4.4);
+            pb.line_to(14.8, 4.4);
+            pb.line_to(14.8, 6.8);
+            pb.move_to(6.8, 6.8);
+            pb.line_to(7.8, 19.2);
+            pb.line_to(16.2, 19.2);
+            pb.line_to(17.2, 6.8);
+            pb.move_to(10.3, 10.2);
+            pb.line_to(10.5, 16.0);
+            pb.move_to(13.7, 10.2);
+            pb.line_to(13.5, 16.0);
+            stroke_cmds(pb);
+        }
+        "up" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(6.5, 14.5);
+            pb.line_to(12.0, 8.8);
+            pb.line_to(17.5, 14.5);
+            stroke_cmds(pb);
+        }
+        "down" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(6.5, 9.5);
+            pb.line_to(12.0, 15.2);
+            pb.line_to(17.5, 9.5);
+            stroke_cmds(pb);
+        }
+        "arrow_right" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(9.0, 6.2);
+            pb.line_to(15.2, 12.0);
+            pb.line_to(9.0, 17.8);
+            stroke_cmds(pb);
+        }
+        "arrow_left" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(15.0, 6.2);
+            pb.line_to(8.8, 12.0);
+            pb.line_to(15.0, 17.8);
+            stroke_cmds(pb);
+        }
+        "moon" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(18.5, 14.2);
+            pb.cubic_to(16.2, 15.2, 13.4, 14.8, 11.4, 12.8);
+            pb.cubic_to(9.4, 10.8, 9.0, 8.0, 10.0, 5.6);
+            pb.cubic_to(6.4, 6.4, 4.2, 10.0, 5.0, 13.8);
+            pb.cubic_to(5.8, 17.4, 9.4, 19.8, 13.2, 19.2);
+            pb.cubic_to(15.8, 18.8, 17.8, 16.8, 18.5, 14.2);
+            pb.close();
+            stroke_cmds(pb);
+        }
+        "sun" => {
+            let mut pb = PathBuilder::new();
+            pb.push_circle(12.0, 12.0, 4.2);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                pb.move_to(12.0 + 6.6 * a.cos(), 12.0 + 6.6 * a.sin());
+                pb.line_to(12.0 + 9.0 * a.cos(), 12.0 + 9.0 * a.sin());
+            }
+            stroke_cmds(pb);
+        }
+        "save" => {
+            let mut pb = PathBuilder::new();
+            if let Some(r) = Rect::from_xywh(4.5, 4.5, 15.0, 15.0) {
+                push_round_rect(&mut pb, r, 2.2);
+            }
+            pb.move_to(8.0, 4.5);
+            pb.line_to(8.0, 9.5);
+            pb.line_to(15.2, 9.5);
+            pb.line_to(15.2, 4.5);
+            pb.move_to(8.2, 19.5);
+            pb.line_to(8.2, 14.0);
+            pb.line_to(15.8, 14.0);
+            pb.line_to(15.8, 19.5);
+            stroke_cmds(pb);
+        }
+        "refresh" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(18.5, 10.2);
+            pb.cubic_to(17.5, 6.8, 14.2, 4.8, 10.6, 5.4);
+            pb.cubic_to(7.2, 6.0, 5.0, 9.0, 5.4, 12.5);
+            pb.cubic_to(5.8, 16.0, 8.8, 18.6, 12.4, 18.6);
+            pb.cubic_to(15.0, 18.6, 17.2, 17.2, 18.2, 14.8);
+            pb.move_to(15.4, 10.4);
+            pb.line_to(18.8, 10.4);
+            pb.line_to(18.8, 7.0);
+            stroke_cmds(pb);
+        }
+        "info" => {
+            let mut pb = PathBuilder::new();
+            pb.push_circle(12.0, 12.0, 8.5);
+            pb.move_to(12.0, 11.2);
+            pb.line_to(12.0, 16.2);
+            pb.move_to(12.0, 8.2);
+            pb.line_to(12.0, 8.5);
+            stroke_cmds(pb);
+        }
+        "sliders" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(4.5, 7.5);
+            pb.line_to(19.5, 7.5);
+            pb.move_to(4.5, 12.0);
+            pb.line_to(19.5, 12.0);
+            pb.move_to(4.5, 16.5);
+            pb.line_to(19.5, 16.5);
+            pb.push_circle(9.0, 7.5, 1.8);
+            pb.push_circle(15.0, 12.0, 1.8);
+            pb.push_circle(10.5, 16.5, 1.8);
+            stroke_cmds(pb);
+        }
+        "grip" => {
+            let mut pb = PathBuilder::new();
+            for row in [8.0, 12.0, 16.0] {
+                pb.push_circle(9.2, row, 1.0);
+                pb.push_circle(14.8, row, 1.0);
+            }
+            if let Some(p) = pb.finish() {
+                pm.fill_path(&p, &paint, FillRule::Winding, tf, None);
+            }
+        }
+        "play" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(7.5, 5.5);
+            pb.line_to(18.5, 12.0);
+            pb.line_to(7.5, 18.5);
+            pb.close();
+            stroke_cmds(pb);
+        }
+        "volume" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(4.5, 9.5);
+            pb.line_to(8.5, 9.5);
+            pb.line_to(13.5, 5.5);
+            pb.line_to(13.5, 18.5);
+            pb.line_to(8.5, 14.5);
+            pb.line_to(4.5, 14.5);
+            pb.close();
+            pb.move_to(16.8, 9.2);
+            pb.quad_to(18.8, 12.0, 16.8, 14.8);
+            stroke_cmds(pb);
+        }
+        "mute" => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(4.5, 9.5);
+            pb.line_to(8.5, 9.5);
+            pb.line_to(13.5, 5.5);
+            pb.line_to(13.5, 18.5);
+            pb.line_to(8.5, 14.5);
+            pb.line_to(4.5, 14.5);
+            pb.close();
+            pb.move_to(16.2, 9.5);
+            pb.line_to(20.0, 14.5);
+            pb.move_to(20.0, 9.5);
+            pb.line_to(16.2, 14.5);
             stroke_cmds(pb);
         }
         _ => {

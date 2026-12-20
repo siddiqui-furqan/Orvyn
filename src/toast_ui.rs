@@ -1,14 +1,59 @@
 use crate::monitor;
 use crate::render::{round_rect_path, solid, TextEngine};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::mem::size_of;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tiny_skia::{FillRule, Pixmap, Stroke, Transform};
 use windows::core::w;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub const WM_ORVYN_TOAST: u32 = WM_APP + 95;
+
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+static PENDING_TOASTS: OnceLock<Mutex<VecDeque<(ToastKind, String, Option<String>, bool)>>> =
+    OnceLock::new();
+
+fn toast_queue() -> &'static Mutex<VecDeque<(ToastKind, String, Option<String>, bool)>> {
+    PENDING_TOASTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+pub fn register_main_hwnd(hwnd: HWND) {
+    MAIN_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+}
+
+/// Thread-safe toast dispatch: safe to call from background worker threads.
+/// Queues the notification and posts `WM_ORVYN_TOAST` to the main UI message loop.
+pub fn post_toast(kind: ToastKind, title: &str, detail: Option<&str>, dark: bool) {
+    if let Ok(mut q) = toast_queue().lock() {
+        q.push_back((kind, title.to_string(), detail.map(|s| s.to_string()), dark));
+    }
+    let raw = MAIN_HWND.load(Ordering::Relaxed);
+    if raw != 0 {
+        unsafe {
+            let _ = PostMessageW(HWND(raw as *mut _), WM_ORVYN_TOAST, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Drains queued toasts on the main UI thread (called from `ctl_proc` on `WM_ORVYN_TOAST`).
+pub unsafe fn drain_posted_toasts() {
+    let last = toast_queue().lock().ok().and_then(|mut q| {
+        let mut latest = None;
+        while let Some(item) = q.pop_front() {
+            latest = Some(item);
+        }
+        latest
+    });
+    if let Some((kind, title, detail, dark)) = last {
+        show_toast(kind, &title, detail.as_deref(), dark);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastKind {
@@ -92,19 +137,31 @@ pub unsafe fn show_toast(kind: ToastKind, title: &str, detail: Option<&str>, dar
         let mut guard = t.borrow_mut();
         let Some(st) = guard.as_mut() else { return };
 
-        let title_px = 13.0 * k;
-        let detail_px = 11.0 * k;
-        let tw = st.text.width(title, title_px);
-        let dw = detail
-            .filter(|d| !d.trim().is_empty())
-            .map(|d| st.text.width(d, detail_px))
-            .unwrap_or(0.0);
+        let title_px = 14.5 * k;
+        let detail_px = 12.5 * k;
+        let pad_x = 18.0 * k;
+        let icon_gap = 18.0 * k;
+        let text_x = pad_x + icon_gap;
+        let max_card_w = ((work.right - work.left) as f32 * 0.56).clamp(320.0 * k, 560.0 * k);
+        let max_text_w = (max_card_w - text_x - pad_x).max(160.0 * k);
 
-        let w = (tw.max(dw) + 56.0 * k).clamp(220.0 * k, 520.0 * k).ceil() as i32;
-        let h = if detail.is_some_and(|d| !d.trim().is_empty()) {
-            (58.0 * k).ceil() as i32
+        let wrapped_detail: Vec<String> = detail
+            .filter(|d| !d.trim().is_empty())
+            .map(|d| wrap_toast_text(&mut st.text, d.lines().next().unwrap_or(d), detail_px, max_text_w, 3))
+            .unwrap_or_default();
+
+        let tw = st.text.width_role(1, title, title_px);
+        let dw = wrapped_detail
+            .iter()
+            .map(|line| st.text.width(line, detail_px))
+            .fold(0.0f32, f32::max);
+
+        let w = (tw.max(dw) + text_x + pad_x).clamp(280.0 * k, max_card_w).ceil() as i32;
+        let line_h = 17.5 * k;
+        let h = if wrapped_detail.is_empty() {
+            (48.0 * k).ceil() as i32
         } else {
-            (40.0 * k).ceil() as i32
+            (44.0 * k + wrapped_detail.len() as f32 * line_h + 12.0 * k).ceil() as i32
         };
 
         let Some(mut pm) = Pixmap::new(w as u32, h as u32) else {
@@ -117,19 +174,23 @@ pub unsafe fn show_toast(kind: ToastKind, title: &str, detail: Option<&str>, dar
             ToastKind::Warning => [245, 158, 11],
             ToastKind::Error => [239, 68, 68],
         };
-        let bg = if dark { [16, 18, 26] } else { [255, 255, 255] };
+        let bg = if dark { [20, 23, 32] } else { [255, 255, 255] };
         let fg = if dark { [244, 246, 251] } else { [15, 23, 42] };
-        let sub = if dark { [160, 172, 190] } else { [71, 85, 105] };
+        let sub = if dark { [186, 196, 214] } else { [51, 65, 85] };
         let border = if kind == ToastKind::Error {
             [239, 68, 68]
+        } else if kind == ToastKind::Warning {
+            [245, 158, 11]
+        } else if kind == ToastKind::Success {
+            [34, 197, 94]
         } else if dark {
             [255, 255, 255]
         } else {
             [15, 23, 42]
         };
-        let border_a = if kind == ToastKind::Error { 0.55 } else { 0.16 };
+        let border_a = if kind == ToastKind::Error || kind == ToastKind::Warning { 0.58 } else if kind == ToastKind::Success { 0.42 } else { 0.18 };
 
-        let r = h as f32 / 2.0;
+        let r = if wrapped_detail.is_empty() { h as f32 / 2.0 } else { 14.0 * k };
         if let Some(p) = round_rect_path(
             2.0 * k,
             2.0 * k,
@@ -139,7 +200,7 @@ pub unsafe fn show_toast(kind: ToastKind, title: &str, detail: Option<&str>, dar
         ) {
             pm.fill_path(
                 &p,
-                &solid(bg, 0.96),
+                &solid(bg, 0.97),
                 FillRule::Winding,
                 Transform::identity(),
                 None,
@@ -148,14 +209,15 @@ pub unsafe fn show_toast(kind: ToastKind, title: &str, detail: Option<&str>, dar
                 &p,
                 &solid(border, border_a),
                 &Stroke {
-                    width: 1.2 * k,
+                    width: 1.4 * k,
                     ..Stroke::default()
                 },
                 Transform::identity(),
                 None,
             );
         }
-        if let Some(dot) = tiny_skia::PathBuilder::from_circle(20.0 * k, h as f32 / 2.0, 4.5 * k) {
+        let dot_cy = if wrapped_detail.is_empty() { h as f32 * 0.5 } else { 24.0 * k };
+        if let Some(dot) = tiny_skia::PathBuilder::from_circle(pad_x + 4.0 * k, dot_cy, 5.0 * k) {
             pm.fill_path(
                 &dot,
                 &solid(dot_rgb, 1.0),
@@ -165,37 +227,40 @@ pub unsafe fn show_toast(kind: ToastKind, title: &str, detail: Option<&str>, dar
             );
         }
 
-        let text_x = 34.0 * k;
-        let max_tw = (w as f32 - text_x - 16.0 * k).max(40.0);
-        if let Some(d) = detail.filter(|s| !s.trim().is_empty()) {
-            st.text.draw_left(
+        let draw_max_w = (w as f32 - text_x - pad_x).max(60.0);
+        if !wrapped_detail.is_empty() {
+            st.text.draw_heading_left(
                 &mut pm,
                 title,
                 text_x,
-                h as f32 * 0.36,
+                24.0 * k,
                 title_px,
-                max_tw,
+                draw_max_w,
                 fg,
                 0.98,
             );
-            st.text.draw_left(
-                &mut pm,
-                d,
-                text_x,
-                h as f32 * 0.70,
-                detail_px,
-                max_tw,
-                sub,
-                0.90,
-            );
+            let mut dy = 46.0 * k;
+            for line in &wrapped_detail {
+                st.text.draw_left(
+                    &mut pm,
+                    line,
+                    text_x,
+                    dy,
+                    detail_px,
+                    draw_max_w,
+                    sub,
+                    0.94,
+                );
+                dy += line_h;
+            }
         } else {
-            st.text.draw_left(
+            st.text.draw_heading_left(
                 &mut pm,
                 title,
                 text_x,
                 h as f32 * 0.50,
                 title_px,
-                max_tw,
+                draw_max_w,
                 fg,
                 0.98,
             );
@@ -203,7 +268,12 @@ pub unsafe fn show_toast(kind: ToastKind, title: &str, detail: Option<&str>, dar
 
         present_layered(hwnd, &pm, work, w, h, k);
         let _ = KillTimer(hwnd, TIMER_HIDE);
-        let duration_ms = if kind == ToastKind::Error { 4200 } else { 2800 };
+        let duration_ms = match kind {
+            ToastKind::Error => 7500,
+            ToastKind::Warning => 6000,
+            ToastKind::Success => 4500,
+            ToastKind::Info => 4200,
+        };
         let _ = SetTimer(hwnd, TIMER_HIDE, duration_ms, None);
     });
 }
@@ -216,6 +286,44 @@ pub unsafe fn destroy_toast() {
             let _ = DestroyWindow(hwnd);
         }
     }
+}
+
+fn wrap_toast_text(
+    text: &mut TextEngine,
+    raw: &str,
+    px: f32,
+    max_w: f32,
+    max_lines: usize,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for word in raw.split_whitespace() {
+        let candidate = if cur.is_empty() {
+            word.to_string()
+        } else {
+            format!("{cur} {word}")
+        };
+        if text.width(&candidate, px) <= max_w {
+            cur = candidate;
+        } else {
+            if !cur.is_empty() {
+                lines.push(cur);
+                if lines.len() >= max_lines {
+                    if let Some(last) = lines.last_mut() {
+                        if !last.ends_with('…') {
+                            last.push('…');
+                        }
+                    }
+                    return lines;
+                }
+            }
+            cur = word.to_string();
+        }
+    }
+    if !cur.is_empty() && lines.len() < max_lines {
+        lines.push(cur);
+    }
+    lines
 }
 
 unsafe fn present_layered(hwnd: HWND, pm: &Pixmap, work: RECT, w: i32, h: i32, k: f32) {

@@ -5,6 +5,7 @@ pub enum TriggerButton {
     XButton1,
     XButton2,
     Middle,
+    ShiftRight,
 }
 impl From<Trigger> for TriggerButton {
     fn from(value: Trigger) -> Self {
@@ -12,6 +13,7 @@ impl From<Trigger> for TriggerButton {
             Trigger::XButton1 => Self::XButton1,
             Trigger::XButton2 => Self::XButton2,
             Trigger::Middle => Self::Middle,
+            Trigger::ShiftRight => Self::ShiftRight,
         }
     }
 }
